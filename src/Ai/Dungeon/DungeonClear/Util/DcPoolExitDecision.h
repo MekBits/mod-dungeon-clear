@@ -57,13 +57,18 @@ namespace DcPoolExit
     // Is a bot at (x,y,z), with floor height `floorZ` under it, in the pool?
     // In the box, at or below the surface (two yards of slack for a bot bobbing
     // on it — tr-20261022-131010-690's tank parked at -29.5), over deep water,
-    // and not already standing at the ramp top.
-    inline bool InPool(Pool const& p, float x, float y, float z, float floorZ)
+    // and not already standing at the ramp top. `driving` (the swim leg was just
+    // stepped) drops those last two: the leg climbs through exactly minDepth, and
+    // letting go there hands the tank to the trash walk-in, which drags it back.
+    // The drive itself sees the arrival at the ramp top.
+    inline bool InPool(Pool const& p, float x, float y, float z, float floorZ, bool driving = false)
     {
         if (!InBox(p, x, y))
             return false;
         if (z > p.surfaceZ + 2.0f)
             return false;
+        if (driving)
+            return true;
         if (p.surfaceZ - floorZ < p.minDepth)
             return false;
         return (G3D::Vector3(x, y, z) - p.rampTop).length() > p.doneRadius;

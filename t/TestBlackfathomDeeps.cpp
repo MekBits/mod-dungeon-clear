@@ -722,3 +722,16 @@ TEST(DungeonEventBlackfathom, PoolExitIsARepeatableConditionalCustomHook)
     EXPECT_EQ(ev->panelGatesBossEntry, 0u);
     EXPECT_EQ(ev->panelSortAfterBossEntry, NPC_LORGUS_JETT);
 }
+
+TEST(DcPoolExit, DrivingTheLegHoldsThroughTheDepthGate)
+{
+    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
+    // Just under 3yd of water, where the leg climbs out.
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -723.7f, -5.7f, -33.4f, -33.8f));
+    EXPECT_TRUE(DcPoolExit::InPool(pool, -723.7f, -5.7f, -33.4f, -33.8f, /*driving*/ true));
+    // The ramp top stays in, so the drive can report the arrival there.
+    EXPECT_TRUE(DcPoolExit::InPool(pool, -740.39f, -2.38f, -31.28f, -31.3f, /*driving*/ true));
+    // Above the water and outside the box it is over.
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -818.8f, -155.6f, -25.9f, -25.9f, /*driving*/ true));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -848.4f, -453.9f, -33.9f, -50.0f, /*driving*/ true));
+}

@@ -178,7 +178,7 @@ namespace
         return bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 1.0f);
     }
 
-    bool InForgottenPool(Player* bot)
+    bool InForgottenPool(Player* bot, DcRunState const& run)
     {
         DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
         // The box first: this runs on every tick of every BFD leader.
@@ -187,12 +187,14 @@ namespace
         float const floorZ = FloorUnder(bot);
         if (floorZ <= INVALID_HEIGHT)
             return false;
-        return DcPoolExit::InPool(pool, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorZ);
+        bool const driving = !run.poolExitLeg.empty() && !DcRawPathDrive::Lapsed(run.poolExitWatch, getMSTime());
+        return DcPoolExit::InPool(pool, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorZ,
+                                  driving);
     }
 
-    bool ForgottenPoolExitDue(Player* bot, AiObjectContext* /*context*/)
+    bool ForgottenPoolExitDue(Player* bot, AiObjectContext* context)
     {
-        return bot && bot->GetMapId() == 48 && bot->IsAlive() && InForgottenPool(bot);
+        return bot && context && bot->GetMapId() == 48 && bot->IsAlive() && InForgottenPool(bot, DcRun::Of(context));
     }
 
     // Detour's corridor from the floor under the bot to the ramp foot. The start
@@ -240,7 +242,7 @@ namespace
         DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
         G3D::Vector3 const pos(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
 
-        if (!InForgottenPool(bot))
+        if (!InForgottenPool(bot, run))
         {
             if (!run.poolExitLeg.empty())
             {

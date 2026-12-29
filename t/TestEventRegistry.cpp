@@ -362,7 +362,8 @@ namespace
             // the gate — ForgottenPoolExitDue reads true only while the tank is
             // over deep water inside the pool box — and its lone step (hook 63,
             // DriveForgottenPoolExit) owns the swim to the ramp and reports Done
-            // only once the tank is out of the water. Repeatable: never latched,
+            // only once the tank is out of the water (it stays due while the leg
+            // is driven). Repeatable: never latched,
             // a second fall re-fires it.
             {48, 8},
             // Stratholme "Climb out of the trap-alley pit": a POSITION is the
