@@ -16,7 +16,7 @@ only if it also happens there.
 | Blackwing Lair: the first Death Talon pack is fought down the long hall | A charge can throw bots into the second pack | Not sent |
 | Blackwing Lair: Flamegor is fought at the foot of Ebonroc's stairs | Three Wyrmguards stand behind him | Not sent |
 | `dc fast`: a fast mode for one run | The player can choose speed for one run without changing the server's settings. It never makes a setting slower, and the party still stops when a healer is at 20 % mana | [#78](https://github.com/jrad7/mod-dungeon-clear/pull/78) at `7065f30`, open |
-| A pull camp is measured against the mobs on its own floor, and is not closer to the target than the tank is | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88) at `cfccacf`, open |
+| A pull camp is measured against the mobs on its own floor, and the camp of the last pull is not used again when it is closer to the target than the tank is | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88) at `cfccacf`, open |
 | Upper Blackrock Spire: a new run starts past the bosses that are dead, and opens the Dragonspine Door first when it is shut | The run walked back to doors and events it had finished | [#93](https://github.com/jrad7/mod-dungeon-clear/pull/93) at `df490e0`, open |
 | Upper Blackrock Spire: `dc on ubrs` starts and fights Solakar Flamewreath | The event was not part of a run | Not sent |
 
