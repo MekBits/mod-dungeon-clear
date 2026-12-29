@@ -11,8 +11,8 @@ only if it also happens there.
 | Change | Why | Upstream |
 |---|---|---|
 | Blackwing Lair: Firemaw's three packs are pulled one at a time into Broodlord's room | Firemaw walks through the room his packs stand in and joins the fight | [#96](https://github.com/jrad7/mod-dungeon-clear/pull/96), open |
-| Blackwing Lair: the raid gathers behind the wall and the run pauses before Firemaw | The player decides when the boss is pulled | Not sent |
-| Bots do not loot from a fixed camp while the pack lives | A corpse draws a bot out of the camp and into the next mobs | Not sent |
+| Blackwing Lair: the raid gathers behind the wall and the run pauses before Firemaw | The player decides when the boss is pulled | [#97](https://github.com/jrad7/mod-dungeon-clear/pull/97), open |
+| Bots do not loot from a fixed camp while the pack lives | A corpse draws a bot out of the camp and into the next mobs | [#95](https://github.com/jrad7/mod-dungeon-clear/pull/95), open |
 | Blackwing Lair: the first Death Talon pack is fought down the long hall | A charge can throw bots into the second pack | Not sent |
 | Blackwing Lair: Flamegor is fought at the foot of Ebonroc's stairs | Three Wyrmguards stand behind him | Not sent |
 | `dc fast`: a fast mode for one run | The player can choose speed for one run without changing the server's settings | [#78](https://github.com/jrad7/mod-dungeon-clear/pull/78), open |
@@ -28,6 +28,7 @@ The code of an open pull request can differ from the code here.
   the table.
 - A fix that is useful to everyone is also sent to the original project.
 - Upstream is merged into `mekbits`, never rebased, because servers pin commits of this branch.
+  Merge every pull request with a merge commit: a squash loses the link to upstream's history.
 - When upstream merges one of our changes, take the upstream version and remove the row.
 - The unit tests need a full AzerothCore source tree with this module and mod-playerbots in
   `modules/`. Run `bash t/run_tests.sh` there.
@@ -39,4 +40,7 @@ git remote add upstream https://github.com/jrad7/mod-dungeon-clear.git
 git fetch upstream
 git switch -c sync/upstream mekbits
 git merge upstream/master
+git push origin sync/upstream
 ```
+
+Then open a pull request into `mekbits` in this repository.
