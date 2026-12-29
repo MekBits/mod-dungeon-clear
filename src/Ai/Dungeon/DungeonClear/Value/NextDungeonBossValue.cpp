@@ -153,7 +153,7 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
             if (info.entry == selectedEntry)
             {
                 bool invalid = false;
-                if (cleared.count(info.entry) || info.skipByDesign)
+                if (cleared.count(info.entry) || info.skipByDesign || SummonObjectiveGone(info, cleared, skipped))
                     invalid = true;
                 else if (info.kind == DungeonAnchorKind::Boss &&
                          info.encounterIndex < 32 && (completedMask & (1u << info.encounterIndex)))
@@ -209,26 +209,9 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
     std::vector<DungeonBossInfo> cands;
     for (DungeonBossInfo const& info : bosses)
     {
-        if (skipped.count(info.entry))
-            continue;
-
-        // Authored "present but skipped by design" (vehicle bosses, external
-        // set pieces) — same treatment as a player skip, but from data.
-        if (info.skipByDesign)
-            continue;
-
-        // Travel objective already reached this run (latched on arrival). Its
-        // encounterIndex is just an ordering hint, not a real DBC bit, so it
-        // must be filtered here rather than via the completion mask below.
-        if (cleared.count(info.entry))
-            continue;
-
-        // Authoritative: this encounter is already complete in this instance.
-        // Objectives never carry a real kill-bit, so the mask is consulted for
-        // Boss anchors only (an objective's ordering index could otherwise
-        // collide with an unrelated boss's set bit and vanish prematurely).
-        if (info.kind == DungeonAnchorKind::Boss &&
-            info.encounterIndex < 32 && (completedMask & (1u << info.encounterIndex)))
+        // Skipped (by a player or by design), a summoned boss whose objective is
+        // gone (Solakar), a reached objective, or a set kill-bit.
+        if (CandidateDropped(info, cleared, skipped, completedMask))
             continue;
 
         // Non-DBC door-gating boss (e.g. the Mechanar Gatewatchers): no

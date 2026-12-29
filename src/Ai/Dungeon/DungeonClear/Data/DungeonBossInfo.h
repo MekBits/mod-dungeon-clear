@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DUNGEONBOSSINFO_H
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "Common.h"
@@ -125,6 +126,12 @@ struct DungeonBossInfo
     // every run of the map. Stamped by a BossRosterPatch::skipByDesign entry.
     bool skipByDesign{false};
 
+    // Boss only: this boss has no spawn of his own and appears only when the
+    // roster objective with this entry has run its event (Solakar Flamewreath,
+    // whom Father Flame summons). The row is never walked to alone; it is no
+    // candidate once that objective is cleared or skipped. 0 => an ordinary boss.
+    uint32 summonedByObjective{0};
+
     // EVERY spawn point of this entry on the map, in creature_data order, when
     // there is more than one — x/y/z above hold the first. BossSpawnIndex dedups
     // the derived roster by entry (one anchor per boss), and for most bosses that
@@ -149,6 +156,33 @@ inline size_t ResolveLiveSpawn(std::vector<DcSpawnPoint> const& spawns, IsAliveN
         if (isAliveNear(spawns[i].x, spawns[i].y, spawns[i].z))
             return i;
     return 0;
+}
+
+// True when this boss's summoning objective is cleared (its event ran, or failed
+// and moved on) or skipped (`dc skip`): the row is then no target and, unless
+// killed, reads as skipped. Pure so the picker and the panel share it.
+inline bool SummonObjectiveGone(DungeonBossInfo const& b, std::unordered_set<uint32> const& cleared,
+                                std::unordered_set<uint32> const& skipped)
+{
+    return b.summonedByObjective != 0 &&
+           (cleared.count(b.summonedByObjective) != 0 || skipped.count(b.summonedByObjective) != 0);
+}
+
+// The picker's set-and-mask filter: true when the anchor is no candidate. Skipped (by the
+// player or by design), its summoning objective gone, latched cleared, or a Boss anchor whose
+// kill-bit is set. An objective's encounterIndex is only an ordering hint, so the mask reads
+// for Boss anchors only. Pure so NextDungeonBossValue and its gtest run the same code.
+inline bool CandidateDropped(DungeonBossInfo const& b, std::unordered_set<uint32> const& cleared,
+                             std::unordered_set<uint32> const& skipped, uint32 completedMask)
+{
+    if (skipped.count(b.entry) || b.skipByDesign)
+        return true;
+    if (SummonObjectiveGone(b, cleared, skipped))
+        return true;
+    if (cleared.count(b.entry))
+        return true;
+    return b.kind == DungeonAnchorKind::Boss && b.encounterIndex < 32 &&
+           (completedMask & (1u << b.encounterIndex)) != 0;
 }
 
 // The value the clear ORDERS an anchor by: the explicit orderOverride when set,

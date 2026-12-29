@@ -54,6 +54,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcUbrsDecision.h"
 #include "Ai/Dungeon/DungeonClear/Trigger/DungeonClearTriggers.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
@@ -2438,14 +2439,16 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
             //
             // The raid-muster step (DC_HOOK_RAID_MUSTER) is a camp too, with no
             // position of its own: the muster raises the rest floors to 100/100
-            // and waits for everyone to reach them, the tank included.
+            // and waits for everyone to reach them, the tank included. So is the
+            // wait for Solakar's waves at Father Flame.
             bool const garrisoned =
                 (step.kind == EventStepKind::MoveTo && step.hookId == 0 &&
                  (step.creatureEntry != 0 || step.instanceDataId >= 0 ||
                   step.persistentDataId >= 0 || step.bossStateId >= 0) &&
                  bot->GetExactDist(step.x, step.y, step.z) <=
                      (step.radius > 0.0f ? step.radius : 4.0f)) ||
-                (step.kind == EventStepKind::Custom && step.hookId == DC_HOOK_RAID_MUSTER);
+                (step.kind == EventStepKind::Custom &&
+                 (step.hookId == DC_HOOK_RAID_MUSTER || step.hookId == DcBlackrockSpire::HOOK_FLAME_WAIT));
             if (garrisoned)
             {
                 switch (EventRestDecision())
@@ -2664,10 +2667,25 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // advances and never re-targets it (objectives have no kill-bit to read).
     auto& cleared =
         context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
-    if (cleared.insert(next->entry).second)
-    {
+    bool const firstLatch = cleared.insert(next->entry).second;
+    if (firstLatch)
         ClearStall(context);
-        DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tReached " + next->name + " \xe2\x80\x94 continuing.");
+    // Father Flame's hooks speak for a failure or a cap; only a lane step that timed out has no line.
+    switch (DcUbrs::DecideArrivalLine(DcUbrs::IsFlameObjective(bot->GetMapId(), next->entry),
+                                      outcome == EventDriveOutcome::Skipped, firstLatch))
+    {
+        case DcUbrs::ArrivalLine::Reached:
+            DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tReached " + next->name + " \xe2\x80\x94 continuing.");
+            break;
+        case DcUbrs::ArrivalLine::FlameNotReached:
+            DcStatusPublisher::SendAddonMessage(
+                botAI, "CHAT\t" + next->name + " was not reached in time. Going on without Solakar Flamewreath.");
+            break;
+        case DcUbrs::ArrivalLine::None:
+            break;
+    }
+    if (firstLatch)
+    {
         LOG_DEBUG("playerbots.dungeonclear",
                   "[dungeon-clear] {} reached objective '{}' (entry {}) — marked cleared",
                   bot->GetName(), next->name, next->entry);

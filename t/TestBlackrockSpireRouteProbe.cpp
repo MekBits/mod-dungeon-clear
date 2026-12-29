@@ -97,6 +97,26 @@ namespace
         return best;
     }
 
+    // The same over the whole Rookery floor, both halves (Father Flame's lane runs
+    // along the south one).
+    float NearestEggAnywhere(std::vector<G3D::Vector3> const& walk, G3D::Vector3& at)
+    {
+        float best = NearestEgg(walk, at);
+        for (G3D::Vector3 const& p : walk)
+            for (DcRookeryEggs::Egg const& e : DcRookeryEggs::SOUTH_FLOOR)
+            {
+                if (std::fabs(p.z - e.z) > EGG_DZ)
+                    continue;
+                float const d = std::hypot(p.x - e.x, p.y - e.y);
+                if (d < best)
+                {
+                    best = d;
+                    at = p;
+                }
+            }
+        return best;
+    }
+
     DcNavHarness::RouteResult RouteLeg(dtNavMesh const* mesh, Pt const& a, Pt const& b)
     {
         Pt const from = SnapOrKeep(mesh, a);
@@ -176,6 +196,79 @@ TEST(BlackrockSpireRouteProbe, RookeryAnchorRouteIsWalkableAndEggClear)
     float const nearest = NearestEgg(Densify(lane), at);
     std::printf("  anchor route: %zu anchors, nearest north-floor egg %.2fyd\n", kN, nearest);
     EXPECT_GE(nearest, 3.5f) << "at (" << at.x << ", " << at.y << ")";
+}
+
+// Father Flame's lane (DcBlackrockSpire::FLAME_LANE, K2): every point on the mesh at
+// its z, every straight leg on the mesh sample by sample, and no egg on the floor
+// closer than 2.5yd (the lane passes its nearest at 2.78yd; eggs hatch within 3.39yd).
+// Event 6 walks the same points back to the door.
+TEST(BlackrockSpireRouteProbe, FlameLaneIsWalkableAndNoEggIsCloserThanItsFloor)
+{
+    std::shared_ptr<dtNavMesh> mesh = LoadOrSkip();
+    if (!mesh)
+        GTEST_SKIP() << "DC_PROBE_MMAPS unset or map 229 mmaps missing";
+
+    constexpr std::size_t kN = sizeof(B::FLAME_LANE) / sizeof(B::FLAME_LANE[0]);
+    uint32 offMesh = 0;
+    for (std::size_t i = 0; i < kN; ++i)
+    {
+        B::LanePoint const& a = B::FLAME_LANE[i];
+        G3D::Vector3 s;
+        ASSERT_TRUE(DcNavHarness::NearestPoint(mesh.get(), a.x, a.y, a.z, 1.0f, 2.5f, s))
+            << "lane point " << i << " is off the navmesh";
+        EXPECT_LT(std::fabs(s.z - a.z), 2.0f) << "lane point " << i << " snapped to another floor";
+        if (i + 1 == kN)
+            continue;
+        B::LanePoint const& b = B::FLAME_LANE[i + 1];
+        float const len = std::hypot(b.x - a.x, b.y - a.y);
+        EXPECT_LT(len, 10.0f) << "leg " << i;
+        int const steps = std::max(1, static_cast<int>(len / 1.0f));
+        for (int k = 1; k < steps; ++k)
+        {
+            float const t = static_cast<float>(k) / steps;
+            float const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t;
+            G3D::Vector3 q;
+            if (!DcNavHarness::NearestPoint(mesh.get(), x, y, z, 0.5f, 3.0f, q))
+            {
+                ++offMesh;
+                std::printf("  flame lane leg %zu -> %zu off the mesh at (%.1f, %.1f, %.1f)\n", i, i + 1, x, y, z);
+            }
+        }
+    }
+    EXPECT_EQ(offMesh, 0u);
+
+    std::vector<G3D::Vector3> lane;
+    for (B::LanePoint const& p : B::FLAME_LANE)
+        lane.emplace_back(p.x, p.y, p.z);
+    G3D::Vector3 at;
+    float const nearest = NearestEggAnywhere(Densify(lane), at);
+    std::printf("  flame lane: %zu points, nearest Rookery egg %.2fyd at (%.1f, %.1f)\n", kN, nearest, at.x, at.y);
+    EXPECT_GE(nearest, ROUTE_EGG_CLEARANCE) << "at (" << at.x << ", " << at.y << ")";
+}
+
+// The walk after a wipe: from the UBRS door stand to the Rookery door, which is where
+// Father Flame's objective is anchored. Reachable on the mesh, and the part of the
+// corridor on the Rookery floor keeps off every egg.
+TEST(BlackrockSpireRouteProbe, CorridorFromTheEntranceToTheRookeryDoorIsReachableAndEggClear)
+{
+    std::shared_ptr<dtNavMesh> mesh = LoadOrSkip();
+    if (!mesh)
+        GTEST_SKIP() << "DC_PROBE_MMAPS unset or map 229 mmaps missing";
+
+    B::LanePoint const& door = B::FLAME_LANE[0];
+    DcNavHarness::RouteResult const r = RouteLeg(
+        mesh.get(), { B::DOOR_STAND_X, B::DOOR_STAND_Y, B::DOOR_STAND_Z, "door stand" },
+        { door.x, door.y, door.z, "Rookery door" });
+    std::printf("Upper Blackrock Spire - entrance to the Rookery door: reachable=%d complete=%d len2d=%.1f pts=%zu %s\n",
+                r.reachable, r.corridorComplete, r.routeLength2d, r.points.size(), r.failureReason.c_str());
+    for (G3D::Vector3 const& p : r.points)
+        std::printf("    (%.1f, %.1f, %.1f)\n", p.x, p.y, p.z);
+    ASSERT_TRUE(r.reachable);
+
+    G3D::Vector3 at;
+    float const nearest = NearestEggAnywhere(Densify(r.points), at);
+    std::printf("  nearest Rookery egg %.2fyd, at (%.1f, %.1f, %.1f)\n", nearest, at.x, at.y, at.z);
+    EXPECT_GE(nearest, ROUTE_EGG_CLEARANCE) << "the walk clips an egg at (" << at.x << ", " << at.y << ")";
 }
 
 // The hand lane itself, point to point: every point on the navmesh at its z, and

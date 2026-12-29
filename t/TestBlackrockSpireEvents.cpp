@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "BlackrockSpireRookeryEggs.h"
@@ -25,8 +26,10 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcBossOrdering.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcUbrsDecision.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "TestRun/DcTestDungeonRegistry.h"
 
 // Upper Blackrock Spire (map 229): the event shapes, the roster order the wing
@@ -91,13 +94,14 @@ namespace
 // ---- the roster ------------------------------------------------------------------
 
 // A UBRS run, in clear order: each gate objective just ahead of the boss it
-// unlocks. Solakar has no static spawn and is never in the run.
+// unlocks. Solakar has no spawn of his own: his row sits behind the Father Flame
+// objective, which owns the whole event.
 TEST(DcBlackrockSpireTest, UbrsRunOpensTheDoorThenClearsTheHallBeforeEmberseer)
 {
     std::vector<DungeonBossInfo> const ubrs = Wing("ubrs");
     std::vector<uint32> const want = {
         Obj(B::OBJ_DRAGONSPINE_DOOR), Obj(B::OBJ_DRAGONSPIRE_HALL), Obj(B::OBJ_BLACKROCK_ALTAR),
-        9816, Obj(B::OBJ_BLACKROCK_STADIUM), 10429, 10430, 10363,
+        9816, Obj(B::OBJ_FATHER_FLAME), B::NPC_SOLAKAR, Obj(B::OBJ_BLACKROCK_STADIUM), 10429, 10430, 10363,
     };
     ASSERT_GE(ubrs.size(), want.size());
     // Only the door, the hall and the bosses are pinned here; later objectives
@@ -111,7 +115,14 @@ TEST(DcBlackrockSpireTest, UbrsRunOpensTheDoorThenClearsTheHallBeforeEmberseer)
     EXPECT_EQ(ubrs.front().eventId, B::EVENT_DRAGONSPINE_DOOR);
     EXPECT_EQ(ubrs.back().entry, 10363u) << "Drakkisath is terminal";
     for (DungeonBossInfo const& b : ubrs)
-        EXPECT_NE(b.entry, 10264u) << "Solakar has no static spawn";
+        if (b.entry == B::NPC_SOLAKAR)
+        {
+            EXPECT_EQ(b.kind, DungeonAnchorKind::Boss);
+            EXPECT_EQ(b.encounterIndex, B::BIT_SOLAKAR) << "his own kill bit";
+            EXPECT_EQ(b.summonedByObjective, Obj(B::OBJ_FATHER_FLAME));
+            EXPECT_LT(std::hypot(b.x - B::FLAME_LANE[9].x, b.y - B::FLAME_LANE[9].y), 0.5f)
+                << "anchored on the flame stand";
+        }
 }
 
 TEST(DcBlackrockSpireTest, LbrsRunIsUntouchedByTheUbrsObjectives)
@@ -417,10 +428,11 @@ TEST(DcBlackrockSpireTest, RookeryAnchorRouteWalksTheLane)
     // anchor, the muster point.
     EXPECT_LT(std::hypot((*hints)[0].x - 144.4f, (*hints)[0].y - -258.0f), 10.0f);
     EXPECT_LT(std::hypot(hints->back().x - B::STADIUM_MUSTER_X, hints->back().y - B::STADIUM_MUSTER_Y), 0.5f);
-    // The leg out of Emberseer's room leads to the stadium objective.
+    // The leg out of Emberseer's room leads to the stadium objective: right after
+    // Solakar, who is never walked to alone.
     std::vector<DungeonBossInfo> const ubrs = Wing("ubrs");
     for (std::size_t i = 0; i + 1 < ubrs.size(); ++i)
-        if (ubrs[i].entry == 9816)
+        if (ubrs[i].entry == B::NPC_SOLAKAR)
             EXPECT_EQ(ubrs[i + 1].entry, Obj(B::OBJ_BLACKROCK_STADIUM));
 
     for (std::size_t i = 0; i + 1 < kN; ++i)
@@ -596,11 +608,599 @@ TEST(DcBlackrockSpireTest, UbrsRunEndsOnDrakkisath)
     std::size_t bosses = 0;
     for (DungeonBossInfo const& b : ubrs)
         bosses += b.kind == DungeonAnchorKind::Boss ? 1 : 0;
-    EXPECT_EQ(bosses, 4u) << "Emberseer, Rend, The Beast, Drakkisath";
+    EXPECT_EQ(bosses, 5u) << "Emberseer, Solakar, Rend, The Beast, Drakkisath";
     DungeonWing const* wing = DungeonWingRegistry::FindWing(*DungeonWingRegistry::Get(B::MAP_ID), "ubrs");
     ASSERT_NE(wing, nullptr);
+    // A skipped or unlit Solakar (bit 10 unset) does not hold the wing open.
     EXPECT_TRUE(DcRunWing::TerminalDone(*wing, ubrs, 1u << 13, false));
-    EXPECT_FALSE(DcRunWing::TerminalDone(*wing, ubrs, (1u << 9) | (1u << 11) | (1u << 12), false));
+    EXPECT_TRUE(DcRunWing::TerminalDone(*wing, ubrs, (1u << 9) | (1u << 11) | (1u << 12) | (1u << 13), false));
+    EXPECT_FALSE(DcRunWing::TerminalDone(*wing, ubrs, (1u << 9) | (1u << 10) | (1u << 11) | (1u << 12), false));
+}
+
+// ---- Father Flame and Solakar (events 5 and 6) ---------------------------------------
+
+namespace
+{
+    constexpr std::size_t kLane = sizeof(B::FLAME_LANE) / sizeof(B::FLAME_LANE[0]);
+
+    // Every Rookery floor egg, both halves.
+    template <typename Fn>
+    void ForEachRookeryEgg(Fn&& fn)
+    {
+        for (DcRookeryEggs::Egg const& e : DcRookeryEggs::NORTH_FLOOR)
+            fn(e);
+        for (DcRookeryEggs::Egg const& e : DcRookeryEggs::SOUTH_FLOOR)
+            fn(e);
+    }
+
+    float NearestEggOnLevel(float x, float y, float z)
+    {
+        float best = 1e30f;
+        ForEachRookeryEgg([&](DcRookeryEggs::Egg const& e)
+        {
+            if (std::fabs(z - e.z) < 4.0f)
+                best = std::min(best, std::hypot(x - e.x, y - e.y));
+        });
+        return best;
+    }
+
+    std::size_t NearestRoutePoint(float x, float y, float z)
+    {
+        std::size_t best = 0;
+        float bestD = 1e30f;
+        for (std::size_t i = 0; i < sizeof(B::ROOKERY_ROUTE) / sizeof(B::ROOKERY_ROUTE[0]); ++i)
+        {
+            B::LanePoint const& r = B::ROOKERY_ROUTE[i];
+            float const d = (r.x - x) * (r.x - x) + (r.y - y) * (r.y - y) + (r.z - z) * (r.z - z);
+            if (d < bestD)
+            {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    // The event 6 walk in 0.5yd steps, straight at LaneBackTarget's point. `perStep`
+    // asks for the target again every step; without it the target is only asked again
+    // on arriving at it, as the hook does (a hop under way is not re-issued).
+    struct Walk
+    {
+        bool left{false};
+        bool rose{false};
+        float exitX{0.0f}, exitY{0.0f};
+        float nearestEgg{1e30f};
+    };
+
+    Walk WalkBack(float x, float y, bool perStep)
+    {
+        Walk w;
+        uint32 prev = 1000;
+        uint32 t = 1000;
+        bool arrived = true;
+        for (int n = 0; n < 4000; ++n)
+        {
+            if (!B::InBox(B::FLAME_LANE_AREA, x, y, B::FLAME_LANE[1].z))
+            {
+                w.left = true;
+                w.exitX = x;
+                w.exitY = y;
+                return w;
+            }
+            if (perStep || arrived)
+            {
+                t = DcUbrs::LaneBackTarget(x, y);
+                if (t > prev)
+                    w.rose = true;
+                prev = t;
+            }
+            B::LanePoint const& to = B::FLAME_LANE[t];
+            float const d = std::hypot(to.x - x, to.y - y);
+            float const step = std::min(0.5f, d);
+            arrived = d <= 0.5f;
+            if (d > 1e-4f)
+            {
+                x += (to.x - x) / d * step;
+                y += (to.y - y) / d * step;
+            }
+            w.nearestEgg = std::min(w.nearestEgg, NearestEggOnLevel(x, y, B::FLAME_LANE[1].z));
+        }
+        return w;
+    }
+}
+
+TEST(DcBlackrockSpireTest, SolakarIsABossRowBehindTheFatherFlameObjective)
+{
+    std::vector<DungeonBossInfo> const roster = BrsRoster();
+    DungeonBossInfo const* flame = nullptr;
+    DungeonBossInfo const* solakar = nullptr;
+    for (DungeonBossInfo const& b : roster)
+    {
+        flame = b.entry == Obj(B::OBJ_FATHER_FLAME) ? &b : flame;
+        solakar = b.entry == B::NPC_SOLAKAR ? &b : solakar;
+    }
+    ASSERT_NE(flame, nullptr);
+    ASSERT_NE(solakar, nullptr);
+    EXPECT_EQ(flame->kind, DungeonAnchorKind::Objective);
+    EXPECT_EQ(flame->eventId, B::EVENT_FATHER_FLAME);
+    EXPECT_EQ(flame->encounterIndex, 10u);
+    EXPECT_FLOAT_EQ(flame->arriveRadius, 6.0f);
+    // The anchor is the Rookery door, which the run passes anyway.
+    EXPECT_FLOAT_EQ(flame->x, B::ROOKERY_ROUTE[8].x);
+    EXPECT_FLOAT_EQ(flame->y, B::ROOKERY_ROUTE[8].y);
+    EXPECT_EQ(solakar->summonedByObjective, flame->entry);
+    EXPECT_EQ(solakar->encounterIndex, 10u);
+}
+
+TEST(DcBlackrockSpireTest, SolakarsWingsHoldTheObjectiveAndTheRow)
+{
+    DungeonWingLayout const& layout = *DungeonWingRegistry::Get(B::MAP_ID);
+    DungeonWing const* ubrs = DungeonWingRegistry::FindWing(layout, "ubrs");
+    DungeonWing const* lbrs = DungeonWingRegistry::FindWing(layout, "lbrs");
+    ASSERT_NE(ubrs, nullptr);
+    ASSERT_NE(lbrs, nullptr);
+    auto const count = [](DungeonWing const& w, uint32 e)
+    {
+        return std::count(w.bossEntries.begin(), w.bossEntries.end(), e);
+    };
+    EXPECT_EQ(count(*ubrs, Obj(B::OBJ_FATHER_FLAME)), 1);
+    EXPECT_EQ(count(*ubrs, B::NPC_SOLAKAR), 1);
+    EXPECT_EQ(count(*lbrs, B::NPC_SOLAKAR), 0);
+    EXPECT_EQ(count(*lbrs, Obj(B::OBJ_FATHER_FLAME)), 0);
+    EXPECT_NE(ubrs->encounterMask & (1u << B::BIT_SOLAKAR), 0u);
+}
+
+TEST(DcBlackrockSpireTest, FatherFlameEventShape)
+{
+    DungeonEvent const& e = Event(B::EVENT_FATHER_FLAME);
+    EXPECT_EQ(e.activation, EventActivation::Anchored);
+    EXPECT_EQ(e.orderIndex, 10u);
+    EXPECT_TRUE(e.persistent);
+    EXPECT_FALSE(e.required) << "a step that times out lets the run go on";
+    EXPECT_TRUE(e.stepsOwnMovement) << "the objective action would stop the tank before every step";
+    EXPECT_EQ(e.packLeash, 0.0f) << "its hold restarts the step clock and the caps would never be reached";
+
+    ASSERT_EQ(e.steps.size(), 2 + (kLane - 1) + 2);
+    EXPECT_EQ(e.steps[0].kind, EventStepKind::MoveTo);
+    EXPECT_FLOAT_EQ(e.steps[0].x, B::FLAME_LANE[0].x);
+    EXPECT_FLOAT_EQ(e.steps[0].radius, 4.0f);
+    EXPECT_EQ(e.steps[1].hookId, B::HOOK_FLAME_GATE);
+    for (std::size_t i = 1; i < kLane; ++i)
+    {
+        EventStep const& s = e.steps[1 + i];
+        EXPECT_EQ(s.kind, EventStepKind::MoveTo) << i;
+        EXPECT_FLOAT_EQ(s.x, B::FLAME_LANE[i].x) << i;
+        EXPECT_FLOAT_EQ(s.y, B::FLAME_LANE[i].y) << i;
+        EXPECT_FLOAT_EQ(s.radius, B::FLAME_LANE_ARRIVE) << i;
+        EXPECT_EQ(s.timeoutMs, B::LANE_STEP_TIMEOUT_MS) << i;
+    }
+    EventStep const& start = e.steps[e.steps.size() - 2];
+    EventStep const& wait = e.steps.back();
+    EXPECT_EQ(start.hookId, B::HOOK_FLAME_START);
+    EXPECT_EQ(wait.hookId, B::HOOK_FLAME_WAIT);
+    // Each cap must be reached by its hook before the executor times the step out.
+    EXPECT_GT(start.timeoutMs, B::FLAME_START_CAP_MS);
+    EXPECT_GT(wait.timeoutMs, B::SOLAKAR_WAIT_CAP_MS);
+    EXPECT_EQ(start.timeoutMs, B::FLAME_START_CAP_MS + B::FLAME_CAP_STEP_SLACK_MS);
+    EXPECT_EQ(wait.timeoutMs, B::SOLAKAR_WAIT_CAP_MS + B::FLAME_CAP_STEP_SLACK_MS);
+    EXPECT_EQ(B::SOLAKAR_WAIT_CAP_MS, 180000u);
+    EXPECT_GT(e.steps[1].timeoutMs, 0u);
+}
+
+TEST(DcBlackrockSpireTest, BackFromFatherFlameEventShape)
+{
+    DungeonEvent const& e = Event(B::EVENT_FLAME_LANE_BACK);
+    EXPECT_EQ(e.activation, EventActivation::Conditional);
+    EXPECT_TRUE(e.repeatable) << "a latch would fire it once; the position is the gate";
+    EXPECT_TRUE(e.required) << "a walk stuck for a minute says so";
+    EXPECT_FALSE(e.stepsOwnMovement) << "the action then leaves the hops alone and only cancels a route glide";
+    EXPECT_EQ(e.panelSortAfterBossEntry, B::NPC_SOLAKAR);
+    EXPECT_EQ(e.panelGatesBossEntry, 0u) << "a BeforeBoss gate on a repeatable event holds the pull for good";
+    ASSERT_EQ(e.steps.size(), 1u);
+    EXPECT_EQ(e.steps[0].kind, EventStepKind::Custom);
+    EXPECT_EQ(e.steps[0].hookId, B::HOOK_FLAME_LANE_BACK);
+    EXPECT_EQ(e.steps[0].timeoutMs, B::LANE_BACK_TIMEOUT_MS);
+}
+
+TEST(DcBlackrockSpireTest, FatherFlameHooksAreRegisteredAndFree)
+{
+    for (uint32 h : { B::HOOK_FLAME_GATE, B::HOOK_FLAME_START, B::HOOK_FLAME_WAIT, B::HOOK_FLAME_LANE_BACK })
+        EXPECT_TRUE(ObjectiveHookRegistry::Has(h)) << h;
+    EXPECT_EQ(B::HOOK_FLAME_GATE, 67u);
+    EXPECT_EQ(B::HOOK_FLAME_LANE_BACK, 70u);
+}
+
+// ---- the lane ---------------------------------------------------------------------
+
+TEST(DcBlackrockSpireTest, FlameLaneRunsFromTheDoorToTheChest)
+{
+    // The door is a point the stadium route already passes; the stand is next to the chest.
+    EXPECT_FLOAT_EQ(B::FLAME_LANE[0].x, B::ROOKERY_ROUTE[8].x);
+    EXPECT_FLOAT_EQ(B::FLAME_LANE[0].y, B::ROOKERY_ROUTE[8].y);
+    EXPECT_LT(std::hypot(B::FLAME_LANE[B::FLAME_LANE_LAST].x - 76.0f, B::FLAME_LANE[B::FLAME_LANE_LAST].y - -334.7f),
+              3.5f) << "Father Flame is at (76.0, -334.7)";
+    EXPECT_LT(B::FLAME_MUSTER_RADIUS, 40.0f) << "the first wave meets a party within 40yd";
+    for (std::size_t i = 0; i + 1 < kLane; ++i)
+        EXPECT_LT(std::hypot(B::FLAME_LANE[i + 1].x - B::FLAME_LANE[i].x, B::FLAME_LANE[i + 1].y - B::FLAME_LANE[i].y),
+                  10.0f) << "leg " << i;
+}
+
+// The lane passes an egg at 2.78yd and an egg hatches within 3.39yd: it cannot avoid them.
+TEST(DcBlackrockSpireTest, FlameLanePassesEggsWithinTheirHatchRange)
+{
+    constexpr float kHatchRadius = 3.39f;
+    float nearest = 1e30f;
+    for (std::size_t i = 0; i + 1 < kLane; ++i)
+    {
+        B::LanePoint const& a = B::FLAME_LANE[i];
+        B::LanePoint const& b = B::FLAME_LANE[i + 1];
+        for (int k = 0; k <= 400; ++k)
+        {
+            float const t = k / 400.0f;
+            nearest = std::min(nearest, NearestEggOnLevel(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z));
+        }
+    }
+    EXPECT_NEAR(nearest, 2.78f, 0.01f);
+    EXPECT_LT(nearest, kHatchRadius);
+}
+
+TEST(DcBlackrockSpireTest, FlameLaneAreaIsTheSouthHalfAndNoRouteCrossesIt)
+{
+    for (std::size_t i = 1; i < kLane; ++i)
+        EXPECT_TRUE(B::InBox(B::FLAME_LANE_AREA, B::FLAME_LANE[i].x, B::FLAME_LANE[i].y, B::FLAME_LANE[i].z)) << i;
+    EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, B::FLAME_LANE[0].x, B::FLAME_LANE[0].y, B::FLAME_LANE[0].z))
+        << "at the door the stadium route takes over";
+    for (B::LanePoint const& r : B::ROOKERY_ROUTE)
+        EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, r.x, r.y, r.z)) << "(" << r.x << ", " << r.y << ")";
+    // Emberseer's room and the upper floor are not the Rookery floor.
+    EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, 143.0f, -265.75f, 95.66f));
+    EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, 108.1f, -266.0f, 106.7f));
+    // The area holds the whole south half of the floor (the 102 south eggs) and the
+    // north eggs below y -262.
+    std::size_t inside = 0, total = 0;
+    ForEachRookeryEgg([&](DcRookeryEggs::Egg const& e)
+    {
+        ++total;
+        inside += B::InBox(B::FLAME_LANE_AREA, e.x, e.y, e.z) ? 1 : 0;
+    });
+    EXPECT_EQ(total, 149u);
+    EXPECT_GE(inside, 102u);
+}
+
+TEST(DcBlackrockSpireTest, FlameLaneBackTargetHeadsForTheDoor)
+{
+    EXPECT_EQ(DcUbrs::LaneBackTarget(B::FLAME_LANE[9].x, B::FLAME_LANE[9].y), 8u);
+    EXPECT_EQ(DcUbrs::LaneBackTarget(B::FLAME_LANE[4].x, B::FLAME_LANE[4].y), 3u);
+    // Between two points: the door-side one.
+    EXPECT_EQ(DcUbrs::LaneBackTarget((B::FLAME_LANE[4].x + B::FLAME_LANE[5].x) / 2,
+                                     (B::FLAME_LANE[4].y + B::FLAME_LANE[5].y) / 2), 4u);
+    EXPECT_EQ(DcUbrs::LaneBackTarget(B::FLAME_LANE[1].x, B::FLAME_LANE[1].y), 0u);
+    EXPECT_EQ(DcUbrs::LaneBackTarget(B::FLAME_LANE[0].x, B::FLAME_LANE[0].y), 0u);
+}
+
+TEST(DcBlackrockSpireTest, TheWayBackLeavesTheAreaAtTheDoorFromTheLane)
+{
+    for (std::size_t i = 0; i < kLane; ++i)
+    {
+        Walk const w = WalkBack(B::FLAME_LANE[i].x, B::FLAME_LANE[i].y, true);
+        EXPECT_TRUE(w.left) << "lane point " << i;
+        EXPECT_FALSE(w.rose) << "lane point " << i;
+        EXPECT_GE(w.nearestEgg, 2.5f) << "lane point " << i;
+        if (w.left)
+        {
+            std::size_t const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
+            EXPECT_TRUE(near == 8 || near == 9) << "lane point " << i << " leaves nearest to route point " << near;
+        }
+        if (i + 1 < kLane)
+        {
+            float const mx = (B::FLAME_LANE[i].x + B::FLAME_LANE[i + 1].x) / 2;
+            float const my = (B::FLAME_LANE[i].y + B::FLAME_LANE[i + 1].y) / 2;
+            Walk const m = WalkBack(mx, my, true);
+            EXPECT_TRUE(m.left) << "middle of leg " << i;
+            EXPECT_FALSE(m.rose) << "middle of leg " << i;
+            EXPECT_GE(m.nearestEgg, 2.5f) << "middle of leg " << i;
+            std::size_t const near = NearestRoutePoint(m.exitX, m.exitY, B::FLAME_LANE[1].z);
+            EXPECT_TRUE(near == 8 || near == 9) << "middle of leg " << i << " leaves nearest to route point " << near;
+        }
+    }
+}
+
+// A 2yd grid over the south half, in straight lines: every start leaves, and the
+// target index never rises from one hop to the next (asked again only on arriving,
+// as the hook does: re-asking every 0.5yd flips the target at the 2yd ring). Where it leaves, the stadium route's nearest point is
+// on the door side (7 to 9; only the strip east of x 100 reaches 7).
+TEST(DcBlackrockSpireTest, TheWayBackLeavesTheAreaFromAnywhereOnTheFloor)
+{
+    std::size_t starts = 0;
+    for (float x = B::FLAME_LANE_AREA.minX; x <= B::FLAME_LANE_AREA.maxX; x += 2.0f)
+        for (float y = B::FLAME_LANE_AREA.minY; y <= B::FLAME_LANE_AREA.maxY; y += 2.0f)
+        {
+            ++starts;
+            Walk const w = WalkBack(x, y, false);
+            EXPECT_TRUE(w.left) << "(" << x << ", " << y << ")";
+            EXPECT_FALSE(w.rose) << "(" << x << ", " << y << ")";
+            if (w.left)
+            {
+                std::size_t const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
+                EXPECT_GE(near, 7u) << "(" << x << ", " << y << ")";
+                EXPECT_LE(near, 9u) << "(" << x << ", " << y << ")";
+            }
+        }
+    EXPECT_GT(starts, 1000u);
+}
+
+// A tank who stands in Emberseer's room starts the stadium route at its first points.
+TEST(DcBlackrockSpireTest, FromEmberseersRoomTheRouteStartsAtItsFirstPoints)
+{
+    EXPECT_LE(NearestRoutePoint(143.0f, -265.75f, 95.66f), 5u);
+    EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, 143.0f, -265.75f, 95.66f));
+}
+
+// ---- the rules ---------------------------------------------------------------------
+
+TEST(DcBlackrockSpireTest, SolakarKilledOnHisBitOrStateThree)
+{
+    EXPECT_FALSE(DcUbrs::SolakarKilled(0, B::STATE_NOT_STARTED));
+    EXPECT_FALSE(DcUbrs::SolakarKilled(0, B::STATE_IN_PROGRESS));
+    EXPECT_FALSE(DcUbrs::SolakarKilled(0, B::STATE_FAIL));
+    EXPECT_TRUE(DcUbrs::SolakarKilled(0, B::STATE_DONE));
+    EXPECT_TRUE(DcUbrs::SolakarKilled(1u << B::BIT_SOLAKAR, B::STATE_IN_PROGRESS))
+        << "the chest can be looted again after his death, which sets 1";
+    EXPECT_FALSE(DcUbrs::SolakarKilled(~(1u << B::BIT_SOLAKAR), B::STATE_NOT_STARTED));
+}
+
+TEST(DcBlackrockSpireTest, FlameGateDecision)
+{
+    using DcUbrs::GateStep;
+    using DcUbrs::DecideFlameGate;
+    // Dead: leave quietly, whatever else reads.
+    EXPECT_EQ(DecideFlameGate(true, B::STATE_DONE, true), GateStep::LeaveQuiet);
+    EXPECT_EQ(DecideFlameGate(true, B::STATE_IN_PROGRESS, true), GateStep::LeaveQuiet) << "killed, chest looted again";
+    EXPECT_EQ(DecideFlameGate(true, B::STATE_NOT_STARTED, false), GateStep::LeaveQuiet);
+    // Failed: it cannot be started again, so say so and leave, chest or not.
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_FAIL, true), GateStep::LeaveFailed);
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_FAIL, false), GateStep::LeaveFailed);
+    // Running: go on to the flame, to wait for it.
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_IN_PROGRESS, true), GateStep::Go);
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_IN_PROGRESS, false), GateStep::Go);
+    // Not started: only with a spawned, ready chest.
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_NOT_STARTED, true), GateStep::Go);
+    EXPECT_EQ(DecideFlameGate(false, B::STATE_NOT_STARTED, false), GateStep::LeaveNoChest);
+}
+
+TEST(DcBlackrockSpireTest, FlameStartDecision)
+{
+    using DcUbrs::FlameStartStep;
+    using DcUbrs::DecideFlameStart;
+    uint32 const cap = B::FLAME_START_CAP_MS;
+    // Not 0: somebody started it (or it is over).
+    for (uint32 s : { B::STATE_IN_PROGRESS, B::STATE_FAIL, B::STATE_DONE })
+        EXPECT_EQ(DecideFlameStart(s, 3, true, 0, false), FlameStartStep::Done) << s;
+    // Everyone there, out of combat and the tank on the stand: open the chest.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, 0, true), FlameStartStep::Cast);
+    // Someone outside, or anyone in combat: wait.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 1, false, 0, true), FlameStartStep::Wait);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, true, 0, true), FlameStartStep::Wait);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 2, true, cap - 1, true), FlameStartStep::Wait);
+    // The cap: say so and go on, even if the party gathered at the last moment.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 1, false, cap, true), FlameStartStep::CapReached);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 1, true, cap + 1, true), FlameStartStep::CapReached);
+    // A started event wins over the cap.
+    EXPECT_EQ(DecideFlameStart(B::STATE_IN_PROGRESS, 1, true, cap + 1, true), FlameStartStep::Done);
+    EXPECT_EQ(B::FLAME_START_CAP_MS, 120000u) << "stranded recovery needs 60s";
+}
+
+// A whelp fight can leave the tank a few yards off the stand, out of the spell's reach.
+TEST(DcBlackrockSpireTest, FlameStartWalksTheTankBackToTheStand)
+{
+    using DcUbrs::FlameStartStep;
+    using DcUbrs::DecideFlameStart;
+    uint32 const cap = B::FLAME_START_CAP_MS;
+    // Gathered and quiet, but off the stand: go back; on it: cast.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, 0, false), FlameStartStep::Return);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, 0, true), FlameStartStep::Cast);
+    // Off the stand with someone still outside: go back while the rest gather.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 2, false, 1000, false), FlameStartStep::Return);
+    // In combat: neither walk nor cast.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, true, 0, false), FlameStartStep::Wait);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, true, 0, true), FlameStartStep::Wait);
+    // The cap beats both, so a tank that cannot get back is not held for ever.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, cap, false), FlameStartStep::CapChestClosed);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, cap, true), FlameStartStep::CapChestClosed);
+    // A started event still wins.
+    EXPECT_EQ(DecideFlameStart(B::STATE_IN_PROGRESS, 0, false, 0, false), FlameStartStep::Done);
+}
+
+// The cap's text depends on why it was reached.
+TEST(DcBlackrockSpireTest, FlameStartCapSaysWhyItWasReached)
+{
+    using DcUbrs::FlameStartStep;
+    using DcUbrs::DecideFlameStart;
+    uint32 const cap = B::FLAME_START_CAP_MS;
+    // Everyone there and quiet: the party did come together.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, false, cap, true), FlameStartStep::CapChestClosed);
+    // Someone outside, or anyone still fighting: it did not.
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 1, false, cap, true), FlameStartStep::CapReached);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 0, true, cap, true), FlameStartStep::CapReached);
+    EXPECT_EQ(DecideFlameStart(B::STATE_NOT_STARTED, 3, true, cap, false), FlameStartStep::CapReached);
+}
+
+TEST(DcBlackrockSpireTest, TankIsAtTheFlameStandWithinTheLaneArriveRadius)
+{
+    B::LanePoint const& s = B::FLAME_LANE[B::FLAME_LANE_LAST];
+    EXPECT_TRUE(DcUbrs::AtFlameStand(s.x, s.y));
+    EXPECT_TRUE(DcUbrs::AtFlameStand(s.x + B::FLAME_LANE_ARRIVE, s.y));
+    EXPECT_FALSE(DcUbrs::AtFlameStand(s.x + B::FLAME_LANE_ARRIVE + 0.1f, s.y));
+    // The 3yd a whelp fight can cost, in any direction.
+    EXPECT_FALSE(DcUbrs::AtFlameStand(s.x, s.y + 3.0f));
+    EXPECT_FALSE(DcUbrs::AtFlameStand(s.x - 3.0f, s.y));
+}
+
+TEST(DcBlackrockSpireTest, SolakarWaitDecision)
+{
+    using DcUbrs::SolakarWaitStep;
+    using DcUbrs::DecideSolakarWait;
+    uint32 const cap = B::SOLAKAR_WAIT_CAP_MS;
+    // Dead, or never started: nothing to wait for. Killed beats state 1 (looted again).
+    EXPECT_EQ(DecideSolakarWait(true, B::STATE_DONE, 0), SolakarWaitStep::Done);
+    EXPECT_EQ(DecideSolakarWait(true, B::STATE_IN_PROGRESS, cap * 2), SolakarWaitStep::Done);
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_NOT_STARTED, cap * 2), SolakarWaitStep::Done);
+    // Failed: say so.
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_FAIL, 0), SolakarWaitStep::Failed);
+    // Running: wait for 180s out of combat, then say so and go on.
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_IN_PROGRESS, 0), SolakarWaitStep::Wait);
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_IN_PROGRESS, cap - 1), SolakarWaitStep::Wait);
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_IN_PROGRESS, cap), SolakarWaitStep::CapReached);
+    EXPECT_EQ(DecideSolakarWait(false, B::STATE_IN_PROGRESS, cap + 1), SolakarWaitStep::CapReached);
+}
+
+TEST(DcBlackrockSpireTest, FlameMusterIsTheStandWithAZBand)
+{
+    B::LanePoint const& s = B::FLAME_LANE[B::FLAME_LANE_LAST];
+    EXPECT_TRUE(DcUbrs::InFlameMuster(s.x, s.y, s.z));
+    EXPECT_TRUE(DcUbrs::InFlameMuster(s.x + 29.0f, s.y, s.z + 7.0f));
+    EXPECT_FALSE(DcUbrs::InFlameMuster(s.x + 31.0f, s.y, s.z));
+    EXPECT_FALSE(DcUbrs::InFlameMuster(s.x, s.y, s.z + 9.0f)) << "the upper floor over the Rookery";
+    EXPECT_FALSE(DcUbrs::InFlameMuster(B::FLAME_LANE[0].x, B::FLAME_LANE[0].y, B::FLAME_LANE[0].z))
+        << "the door is 73yd off";
+}
+
+// ---- skip and the picker -----------------------------------------------------------
+
+TEST(DcBlackrockSpireTest, SkippedObjectiveTakesSolakarsRowWithIt)
+{
+    std::vector<DungeonBossInfo> const ubrs = Wing("ubrs");
+    uint32 const flame = Obj(B::OBJ_FATHER_FLAME);
+    std::unordered_set<uint32> const none;
+    DungeonBossInfo const* row = nullptr;
+    for (DungeonBossInfo const& b : ubrs)
+        row = b.entry == B::NPC_SOLAKAR ? &b : row;
+    ASSERT_NE(row, nullptr);
+
+    EXPECT_FALSE(SummonObjectiveGone(*row, none, none));
+    EXPECT_TRUE(SummonObjectiveGone(*row, { flame }, none)) << "cleared";
+    EXPECT_TRUE(SummonObjectiveGone(*row, none, { flame })) << "dc skip";
+    EXPECT_FALSE(SummonObjectiveGone(*row, { Obj(B::OBJ_BLACKROCK_ALTAR) }, none));
+    EXPECT_FALSE(CandidateDropped(*row, none, none, 0));
+    EXPECT_TRUE(CandidateDropped(*row, { flame }, none, 0)) << "the picker drops it with its objective";
+    for (DungeonBossInfo const& b : ubrs)
+        if (b.entry != B::NPC_SOLAKAR)
+            EXPECT_FALSE(SummonObjectiveGone(b, { flame }, { flame })) << b.name;
+
+    // The picker over CandidateDropped, the filter NextDungeonBossValue runs: Emberseer
+    // is dead and the door, hall and altar done.
+    auto const pick = [&](std::unordered_set<uint32> const& cleared, std::unordered_set<uint32> const& skipped)
+    {
+        std::vector<DungeonBossInfo> cands;
+        for (DungeonBossInfo const& b : ubrs)
+            if (!CandidateDropped(b, cleared, skipped, 1u << 9))
+                cands.push_back(b);
+        return DcBossOrdering::PickTarget(cands, 0, 0, false);
+    };
+    std::unordered_set<uint32> cleared = { Obj(B::OBJ_DRAGONSPINE_DOOR), Obj(B::OBJ_DRAGONSPIRE_HALL),
+                                           Obj(B::OBJ_BLACKROCK_ALTAR) };
+    ASSERT_TRUE(pick(cleared, {}).has_value());
+    EXPECT_EQ(pick(cleared, {})->entry, flame) << "the objective, never the row";
+    ASSERT_TRUE(pick(cleared, { flame }).has_value());
+    EXPECT_EQ(pick(cleared, { flame })->entry, Obj(B::OBJ_BLACKROCK_STADIUM)) << "one dc skip skips both";
+    cleared.insert(flame);
+    ASSERT_TRUE(pick(cleared, {}).has_value());
+    EXPECT_EQ(pick(cleared, {})->entry, Obj(B::OBJ_BLACKROCK_STADIUM)) << "event over (or failed): on";
+}
+
+// ---- a new dc on, dc go and the leave --------------------------------------------
+
+TEST(DcBlackrockSpireTest, ANewRunRestartsOnlyTheFatherFlameEvent)
+{
+    EXPECT_TRUE(DcUbrs::RestartsOnNewRun(229, B::EVENT_FATHER_FLAME));
+    for (uint32 e : { 0u, 1u, 2u, 3u, 4u, 6u })
+        EXPECT_FALSE(DcUbrs::RestartsOnNewRun(229, e)) << e;
+    EXPECT_FALSE(DcUbrs::RestartsOnNewRun(230, B::EVENT_FATHER_FLAME));
+    EXPECT_FALSE(DcUbrs::RestartsOnNewRun(48, 5));
+}
+
+TEST(DcBlackrockSpireTest, ResetFlameProgressDropsAProgressAtHookSixtyNine)
+{
+    auto const atTheWait = []
+    {
+        DungeonEventProgress p;
+        p.eventId = B::EVENT_FATHER_FLAME;
+        p.stepIndex = 12;
+        p.maxStepIndex = 12;
+        p.instanceId = 77;
+        p.stepStartMs = 123456;
+        return p;
+    };
+
+    DungeonEventProgress p = atTheWait();
+    EXPECT_TRUE(DcUbrs::ResetFlameProgress(B::MAP_ID, p));
+    EXPECT_EQ(p.eventId, 0u);
+    EXPECT_EQ(p.stepIndex, 0u);
+    EXPECT_EQ(p.maxStepIndex, 0u);
+
+    // Not another event, not another map.
+    DungeonEventProgress stadium;
+    stadium.eventId = B::EVENT_BLACKROCK_STADIUM;
+    stadium.stepIndex = 3;
+    EXPECT_FALSE(DcUbrs::ResetFlameProgress(B::MAP_ID, stadium));
+    EXPECT_EQ(stadium.stepIndex, 3u);
+    DungeonEventProgress elsewhere = atTheWait();
+    EXPECT_FALSE(DcUbrs::ResetFlameProgress(230, elsewhere));
+    EXPECT_EQ(elsewhere.stepIndex, 12u);
+}
+
+TEST(DcBlackrockSpireTest, DcGoToFatherFlameIsTheObjectiveNotTheRow)
+{
+    EXPECT_TRUE(DcUbrs::IsFlameObjective(B::MAP_ID, Obj(B::OBJ_FATHER_FLAME)));
+    EXPECT_FALSE(DcUbrs::IsFlameObjective(B::MAP_ID, B::NPC_SOLAKAR));
+    EXPECT_FALSE(DcUbrs::IsFlameObjective(B::MAP_ID, Obj(B::OBJ_BLACKROCK_STADIUM)));
+    // Objective 5 of another map is not Father Flame.
+    EXPECT_FALSE(DcUbrs::IsFlameObjective(230, Obj(B::OBJ_FATHER_FLAME)));
+}
+
+TEST(DcBlackrockSpireTest, TheGateLeavesOnceNoMatterHowOftenItIsTicked)
+{
+    std::unordered_set<uint32> cleared;
+    EXPECT_TRUE(DcUbrs::MarkFlameLeft(cleared)) << "the first tick speaks and drops the cached target";
+    EXPECT_EQ(cleared.count(Obj(B::OBJ_FATHER_FLAME)), 1u);
+    for (int tick = 0; tick < 5; ++tick)
+        EXPECT_FALSE(DcUbrs::MarkFlameLeft(cleared)) << "tick " << tick << " must stay silent";
+    // A new run clears the set and the gate speaks again.
+    cleared.clear();
+    EXPECT_TRUE(DcUbrs::MarkFlameLeft(cleared));
+}
+
+// A lane step that timed out is Skipped, and no hook has spoken: Solakar was dropped in silence.
+TEST(DcBlackrockSpireTest, AFlameStepThatTimedOutSaysSoOnce)
+{
+    using DcUbrs::ArrivalLine;
+    EXPECT_EQ(DcUbrs::DecideArrivalLine(true, true, true), ArrivalLine::FlameNotReached);
+}
+
+TEST(DcBlackrockSpireTest, FatherFlamesHooksSpeakForThemselves)
+{
+    using DcUbrs::ArrivalLine;
+    // Completed: hook 68 or 69 has spoken, or Solakar is dead or never started.
+    EXPECT_EQ(DcUbrs::DecideArrivalLine(true, false, true), ArrivalLine::None);
+
+    // Hook 67 latches the objective before it speaks, so a later arrival finds it latched.
+    std::unordered_set<uint32> cleared;
+    ASSERT_TRUE(DcUbrs::MarkFlameLeft(cleared));
+    bool const firstLatch = cleared.insert(Obj(B::OBJ_FATHER_FLAME)).second;
+    EXPECT_FALSE(firstLatch);
+    EXPECT_EQ(DcUbrs::DecideArrivalLine(true, true, firstLatch), ArrivalLine::None) << "Skipped after hook 67's line";
+    EXPECT_EQ(DcUbrs::DecideArrivalLine(true, false, firstLatch), ArrivalLine::None);
+}
+
+TEST(DcBlackrockSpireTest, AnotherObjectiveKeepsItsReachedLine)
+{
+    using DcUbrs::ArrivalLine;
+    EXPECT_FALSE(DcUbrs::IsFlameObjective(B::MAP_ID, Obj(B::OBJ_BLACKROCK_STADIUM)));
+    for (bool skipped : { false, true })
+    {
+        EXPECT_EQ(DcUbrs::DecideArrivalLine(false, skipped, true), ArrivalLine::Reached) << skipped;
+        EXPECT_EQ(DcUbrs::DecideArrivalLine(false, skipped, false), ArrivalLine::None) << "latched already";
+    }
 }
 
 // ---- hooks and doors -------------------------------------------------------------
@@ -614,6 +1214,10 @@ TEST(DcBlackrockSpireTest, HooksAreRegistered)
     EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_EMBERSEER_FREED));
     EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_MUSTER_IN_STADIUM));
     EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_ENSURE_STADIUM_STARTED));
+    EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_FLAME_GATE));
+    EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_FLAME_START));
+    EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_FLAME_WAIT));
+    EXPECT_TRUE(ObjectiveHookRegistry::Has(B::HOOK_FLAME_LANE_BACK));
 }
 
 TEST(DcBlackrockSpireTest, EventOwnedDoorsAreScriptOnly)

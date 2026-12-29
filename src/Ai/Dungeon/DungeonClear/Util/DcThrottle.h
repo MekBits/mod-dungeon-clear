@@ -119,6 +119,10 @@ enum class DcThrottle : uint8
                          // takes 5s; a re-use mid-ritual is swallowed)
     UbrsStadiumFire,     // floor between two forged AT 2026 fires (Rend's script
                          // takes ~1s to read IN_PROGRESS)
+    UbrsFlameOpen,       // floor between two casts of the Opening spell on Father
+                         // Flame (a 1s cast; the script reads the loot at its end)
+    UbrsFlameReturnLog,  // floor between two "walking back to the chest" lines, apart from the waiting lines
+                         // so a short walk right after one is still logged
 
     Count
 };

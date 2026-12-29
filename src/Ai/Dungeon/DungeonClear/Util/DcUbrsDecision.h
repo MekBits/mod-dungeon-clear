@@ -7,10 +7,12 @@
 #define _PLAYERBOT_DCUBRSDECISION_H
 
 #include <cstdint>
+#include <unordered_set>
 
 #include "Define.h"
 
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 
 // PURE kernels for Upper Blackrock Spire's event hooks (BlackrockSpireEvents.cpp).
 // The hooks read the world and act; what they decide lives here so the gtests can
@@ -172,6 +174,196 @@ namespace DcUbrs
         if (rendState == B::STATE_IN_PROGRESS || rendState == B::STATE_DONE)
             return StadiumStep::Done;
         return rendState == B::STATE_NOT_STARTED ? StadiumStep::Fire : StadiumStep::Wait;
+    }
+
+    // --- Father Flame and Solakar (hooks 67-70) ---------------------------
+    // `state` is GetData(DATA_SOLAKAR_FLAMEWREATH). Solakar counts as killed on his
+    // kill bit or on state 3: the chest can be looted again after his death, which
+    // sets state 1 again.
+    inline bool SolakarKilled(uint32 completedMask, uint32 state)
+    {
+        namespace B = DcBlackrockSpire;
+        return (completedMask & (1u << B::BIT_SOLAKAR)) != 0 || state == B::STATE_DONE;
+    }
+
+    // Hook 67, at the door: go on to the flame, or leave the objective. A failed
+    // event cannot be started again (the script sets 2 last), so it is not tried.
+    enum class GateStep : uint8
+    {
+        Go,
+        LeaveQuiet,    // he is dead already
+        LeaveFailed,   // state 2: say so
+        LeaveNoChest,  // state 0 and no spawned, ready chest in reach: say so
+    };
+
+    inline GateStep DecideFlameGate(bool killed, uint32 state, bool chestReady)
+    {
+        namespace B = DcBlackrockSpire;
+        if (killed)
+            return GateStep::LeaveQuiet;
+        if (state == B::STATE_FAIL)
+            return GateStep::LeaveFailed;
+        if (state == B::STATE_IN_PROGRESS)
+            return GateStep::Go;
+        return chestReady ? GateStep::Go : GateStep::LeaveNoChest;
+    }
+
+    // Hook 68, at the flame. `outside` counts living members off the flame stand,
+    // `anyInCombat` any living member in combat, `atStand` the tank within reach of the chest.
+    enum class FlameStartStep : uint8
+    {
+        Done,            // the event is running (or over)
+        Wait,
+        Return,          // out of combat but off the stand: walk back so the spell can reach the chest
+        Cast,            // everyone is there: open the chest
+        CapReached,      // the party never came together: say so, go on
+        CapChestClosed,  // everyone was there out of combat but the chest never opened: say so, go on
+    };
+
+    // The spell reaches the chest from about 2.2yd on its short side, so the tank
+    // must be within the lane's arrive radius of the stand, not just in the muster.
+    inline bool AtFlameStand(float x, float y)
+    {
+        namespace B = DcBlackrockSpire;
+        B::LanePoint const& stand = B::FLAME_LANE[B::FLAME_LANE_LAST];
+        float const dx = x - stand.x, dy = y - stand.y;
+        return dx * dx + dy * dy <= B::FLAME_LANE_ARRIVE * B::FLAME_LANE_ARRIVE;
+    }
+
+    inline FlameStartStep DecideFlameStart(uint32 state, uint32 outside, bool anyInCombat, uint32 elapsedMs,
+                                           bool atStand)
+    {
+        namespace B = DcBlackrockSpire;
+        if (state != B::STATE_NOT_STARTED)
+            return FlameStartStep::Done;
+        if (elapsedMs >= B::FLAME_START_CAP_MS)
+            return (outside == 0 && !anyInCombat) ? FlameStartStep::CapChestClosed : FlameStartStep::CapReached;
+        if (anyInCombat)
+            return FlameStartStep::Wait;
+        if (!atStand)
+            return FlameStartStep::Return;
+        return outside > 0 ? FlameStartStep::Wait : FlameStartStep::Cast;
+    }
+
+    // Hook 69: hold the tank at the flame while the waves come. `quietMs` is the
+    // out-of-combat time on the step.
+    enum class SolakarWaitStep : uint8
+    {
+        Done,
+        Failed,       // state 2: say so
+        Wait,
+        CapReached,   // state 1 for too long: say so, go on
+    };
+
+    inline SolakarWaitStep DecideSolakarWait(bool killed, uint32 state, uint32 quietMs)
+    {
+        namespace B = DcBlackrockSpire;
+        if (killed || state == B::STATE_NOT_STARTED)
+            return SolakarWaitStep::Done;
+        if (state == B::STATE_FAIL)
+            return SolakarWaitStep::Failed;
+        return quietMs >= B::SOLAKAR_WAIT_CAP_MS ? SolakarWaitStep::CapReached : SolakarWaitStep::Wait;
+    }
+
+    // A member counts as at the flame inside the muster radius and z band.
+    inline bool InFlameMuster(float x, float y, float z)
+    {
+        namespace B = DcBlackrockSpire;
+        B::LanePoint const& stand = B::FLAME_LANE[B::FLAME_LANE_LAST];
+        float const dx = x - stand.x, dy = y - stand.y;
+        return dx * dx + dy * dy <= B::FLAME_MUSTER_RADIUS * B::FLAME_MUSTER_RADIUS &&
+               z >= stand.z - B::FLAME_MUSTER_ZBAND && z <= stand.z + B::FLAME_MUSTER_ZBAND;
+    }
+
+    // A new `dc on` starts the Father Flame event over wherever the tank stands:
+    // a persistent event counts as arrived at any distance and would go on at its
+    // old step from the entrance.
+    inline bool RestartsOnNewRun(uint32 mapId, uint32 eventId)
+    {
+        namespace B = DcBlackrockSpire;
+        return mapId == B::MAP_ID && eventId == B::EVENT_FATHER_FLAME;
+    }
+
+    // The roster entry of the Father Flame objective on its map (`dc go` redirects Solakar to it).
+    inline bool IsFlameObjective(uint32 mapId, uint32 entry)
+    {
+        return mapId == DcBlackrockSpire::MAP_ID &&
+               entry == BossRosterRegistry::ObjectiveEntry(DcBlackrockSpire::OBJ_FATHER_FLAME);
+    }
+
+    // The one line a player gets when an objective latches on the arrive action. Father Flame's
+    // hooks say what happened themselves: 68 and 69 speak and return Done (Completed), and 67
+    // latches the objective before it speaks, so `firstLatch` is false for anything after it.
+    // That leaves Skipped, a lane step or the door timing out before any hook ran: the one
+    // case with no line of its own. Every other objective keeps "Reached ...".
+    enum class ArrivalLine : uint8
+    {
+        None,
+        Reached,
+        FlameNotReached,
+    };
+
+    inline ArrivalLine DecideArrivalLine(bool flameObjective, bool skipped, bool firstLatch)
+    {
+        if (!firstLatch)
+            return ArrivalLine::None;
+        if (!flameObjective)
+            return ArrivalLine::Reached;
+        return skipped ? ArrivalLine::FlameNotReached : ArrivalLine::None;
+    }
+
+    // `dc on` and `dc go` to the flame both drop the event's old progress, through
+    // this one helper. `Progress` is DungeonEventProgress (a template so the rule is
+    // testable without the executor's game types). True when it was reset.
+    template <typename Progress>
+    inline bool ResetFlameProgress(uint32 mapId, Progress& prog)
+    {
+        if (!RestartsOnNewRun(mapId, prog.eventId))
+            return false;
+        prog.Reset();
+        return true;
+    }
+
+    // Hook 67's leave: true only the first time, so its message is sent once even
+    // while the cached next target still names the objective for a tick or two.
+    inline bool MarkFlameLeft(std::unordered_set<uint32>& cleared)
+    {
+        return cleared.insert(BossRosterRegistry::ObjectiveEntry(DcBlackrockSpire::OBJ_FATHER_FLAME)).second;
+    }
+
+    // Hook 70, the way back: the lane point to hop to. The leg nearest the tank
+    // (the one closer to the door on a tie), at its door-side end; the point before
+    // it while the tank stands within 2yd of it.
+    inline uint32 LaneBackTarget(float x, float y)
+    {
+        namespace B = DcBlackrockSpire;
+        auto const& lane = B::FLAME_LANE;
+        float best = 1e30f;
+        uint32 leg = 0;
+        for (uint32 i = 0; i < B::FLAME_LANE_LAST; ++i)
+        {
+            float const ax = lane[i].x, ay = lane[i].y;
+            float const bx = lane[i + 1].x - ax, by = lane[i + 1].y - ay;
+            float const len2 = bx * bx + by * by;
+            float t = len2 > 0.0f ? ((x - ax) * bx + (y - ay) * by) / len2 : 0.0f;
+            t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+            float const dx = x - (ax + bx * t), dy = y - (ay + by * t);
+            float const d2 = dx * dx + dy * dy;
+            if (d2 < best)
+            {
+                best = d2;
+                leg = i;
+            }
+        }
+        uint32 target = leg;
+        while (target > 0)
+        {
+            float const dx = x - lane[target].x, dy = y - lane[target].y;
+            if (dx * dx + dy * dy >= 2.0f * 2.0f)
+                break;
+            --target;
+        }
+        return target;
     }
 }
 

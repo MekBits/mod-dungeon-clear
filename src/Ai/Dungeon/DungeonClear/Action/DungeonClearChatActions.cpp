@@ -40,6 +40,7 @@
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcUbrsDecision.h"
 
 namespace
 {
@@ -416,6 +417,9 @@ bool DcOnAction::Execute(Event event)
     DcRun::Of(context).selectedBossEntry = 0u;
     context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get().clear();
     context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get().clear();
+    // The Father Flame event is persistent: progress left at an old step would count
+    // as arrived at any distance and go on from the entrance.
+    DcUbrs::ResetFlameProgress(bot->GetMapId(), context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get());
     context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenBosses)->Get().clear();
     context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenDueEvents)->Get().clear();
     context->GetValue<std::map<ObjectGuid, uint32>&>(DcKey::LootSkip)->Get().clear();
@@ -894,7 +898,7 @@ bool DcBossesAction::Execute(Event event)
         std::string statusStr;
         if (killed || corpseOnMap)
             statusStr = "dead";
-        else if (skipped.count(info.entry))
+        else if (skipped.count(info.entry) || SummonObjectiveGone(info, cleared, skipped))
             statusStr = "skipped";
         else if (liveOnMap)
             statusStr = "alive";
@@ -1216,13 +1220,6 @@ bool DcGoAction::Execute(Event event)
         return false;
     }
 
-    if (matched->kind == DungeonAnchorKind::Objective &&
-        AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors).count(matched->entry))
-    {
-        DcRefuse(botAI, bot, "Objective " + matched->name + " is already done.");
-        return false;
-    }
-
     InstanceScript* inst = DcTargeting::GetInstanceScript(bot);
     uint32 const completedMask = inst ? inst->GetCompletedEncounterMask() : 0u;
     if (matched->kind == DungeonAnchorKind::Boss &&
@@ -1231,6 +1228,26 @@ bool DcGoAction::Execute(Event event)
         DcRefuse(botAI, bot, "Boss " + matched->name + " is already dead (encounter complete).");
         return false;
     }
+
+    // Solakar is reached through the objective that summons him; it owns the event.
+    // The kill-bit check above runs first: the objective has no bit of its own.
+    if (matched->summonedByObjective)
+        for (auto const& info : bosses)
+            if (info.entry == matched->summonedByObjective)
+            {
+                matched = &info;
+                break;
+            }
+
+    if (matched->kind == DungeonAnchorKind::Objective &&
+        AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors).count(matched->entry))
+    {
+        DcRefuse(botAI, bot, "Objective " + matched->name + " is already done.");
+        return false;
+    }
+
+    if (DcUbrs::IsFlameObjective(bot->GetMapId(), matched->entry))
+        DcUbrs::ResetFlameProgress(bot->GetMapId(), context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get());
 
     Map* map = bot->GetMap();
     bool alive = true;

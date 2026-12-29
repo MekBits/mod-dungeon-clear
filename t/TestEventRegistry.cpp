@@ -352,6 +352,12 @@ namespace
             // to island, which no arrival step can express — so Done is its yield.
             // Repeatable: it never completes; the predicate going false ends it.
             {578, 9},
+            // Upper Blackrock Spire "Back from Father Flame": a POSITION is the gate
+            // - FlameLaneBackDue reads true only while the tank stands in the
+            // Rookery's south half and the Father Flame event is not running - and
+            // its lone step (hook 70) hops him along the lane to the door and
+            // reports Done once he is out of that area. Repeatable: never latched.
+            {229, 6},
             // Blackfathom Deeps "Climb out of the Forgotten Pool": a POSITION is
             // the gate — ForgottenPoolExitDue reads true only while the tank is
             // over deep water inside the pool box — and its lone step (hook 63,
@@ -1368,6 +1374,11 @@ TEST(DungeonEventIntegrityTest, StepsOwnMovementIsConfinedToVettedEvents)
         {599, 2},
         {599, 3},
         {599, 4},
+        // Upper Blackrock Spire "Father Flame": hooks 68 and 69 hold the tank on the
+        // flame stand while the party gathers and the waves come, and the objective
+        // action's per-tick hold would stop him before every step of the 85yd lane
+        // walk. Hooks 68 and 69 stop a moving tank themselves.
+        {229, 5},
         // Utgarde Pinnacle "Bring down Grauf": hook 27 walks the leader 161yd east
         // down the gauntlet hall to the harpoon pocket on its own long-haul spline
         // (DcTransit::TravelTo — a bare MovePoint truncates silently past ~150yd),

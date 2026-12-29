@@ -10,7 +10,9 @@
 
 #include <cstddef>
 #include <string>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Creature.h"
@@ -18,6 +20,7 @@
 #include "Group.h"
 #include "InstanceScript.h"
 #include "Log.h"
+#include "MotionMaster.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "Playerbots.h"
@@ -27,6 +30,7 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcUbrsDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
@@ -246,24 +250,34 @@ namespace
         return inst ? static_cast<uint32>(inst->GetBossState(slot)) : STATE_NOT_STARTED;
     }
 
+    // Visits every living party member on the bot's map (the bot alone without a group).
+    template <typename Fn>
+    void ForEachLivingMember(Player* bot, Fn&& fn)
+    {
+        auto visit = [&](Player* m)
+        {
+            if (m && m->IsInWorld() && m->IsAlive() && m->GetMapId() == bot->GetMapId())
+                fn(m);
+        };
+        if (Group* group = bot->GetGroup())
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                visit(ref->GetSource());
+        else
+            visit(bot);
+    }
+
     // Every living party member on the bot's map outside `box`, by name.
     std::string MembersOutside(Player* bot, Box const& box, uint32& count)
     {
         count = 0;
         std::string names;
-        auto check = [&](Player* m)
+        ForEachLivingMember(bot, [&](Player* m)
         {
-            if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != bot->GetMapId() ||
-                InBox(box, m->GetPositionX(), m->GetPositionY(), m->GetPositionZ()))
+            if (InBox(box, m->GetPositionX(), m->GetPositionY(), m->GetPositionZ()))
                 return;
             ++count;
             names += (names.empty() ? "" : ", ") + m->GetName();
-        };
-        if (Group* group = bot->GetGroup())
-            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-                check(ref->GetSource());
-        else
-            check(bot);
+        });
         return names;
     }
 
@@ -460,6 +474,212 @@ namespace
         }
         return ObjectiveArriveResult::Running;
     }
+
+    // --- Father Flame and Solakar (hooks 67-70) ----------------------------
+    // The decisions are in DcUbrs (Util/DcUbrsDecision.h); these read the world and act.
+
+    // Walk the leader to (x,y,z) unless a hop is already under way.
+    void HopToward(Player* bot, float x, float y, float z)
+    {
+        if (bot->isMoving())
+            return;
+        bot->GetMotionMaster()->MovePoint(0, x, y, z, FORCED_MOVEMENT_NONE, 0.0f, 0.0f,
+                                          /*generatePath*/ true, false);
+    }
+
+    void StopTank(Player* bot)
+    {
+        if (bot->isMoving())
+            bot->StopMoving();
+    }
+
+    uint32 SolakarState(InstanceScript* inst)
+    {
+        return inst->GetData(DATA_SOLAKAR_FLAMEWREATH);
+    }
+
+    bool SolakarIsKilled(InstanceScript* inst)
+    {
+        return DcUbrs::SolakarKilled(inst->GetCompletedEncounterMask(), SolakarState(inst));
+    }
+
+    void SayFlame(Player* bot, std::string const& text)
+    {
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+            DcStatusPublisher::SendAddonMessage(botAI, "CHAT\t" + text);
+    }
+
+    // --- FlameGate (hook 67) -----------------------------------------------
+    // At the Rookery door: go on to the flame, or drop the objective so the next
+    // target is the stadium. Dropping needs no detour: the door is on the route.
+    ObjectiveArriveResult FlameGate(Player* bot, AiObjectContext* context, DungeonBossInfo const& /*info*/)
+    {
+        InstanceScript* inst = DcTargeting::GetInstanceScript(bot);
+        if (!inst)
+            return ObjectiveArriveResult::Running;
+
+        GameObject* flame = bot->FindNearestGameObject(GO_FATHER_FLAME, FLAME_SCAN);
+        bool const chestReady = flame && flame->isSpawned() && flame->getLootState() == GO_READY;
+        char const* why = nullptr;
+        switch (DcUbrs::DecideFlameGate(SolakarIsKilled(inst), SolakarState(inst), chestReady))
+        {
+            case DcUbrs::GateStep::Go:
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::GateStep::LeaveQuiet:
+                break;
+            case DcUbrs::GateStep::LeaveFailed:
+                why = "Solakar Flamewreath's event has already failed in this instance and cannot be started "
+                      "again. Skipping Father Flame, heading for the stadium.";
+                break;
+            case DcUbrs::GateStep::LeaveNoChest:
+                why = "Solakar Flamewreath cannot be called: there is no Father Flame to loot here. "
+                      "Skipping Father Flame, heading for the stadium.";
+                break;
+        }
+
+        // The cached next target still names this objective for a tick or two: say it once.
+        auto& cleared = context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
+        if (DcUbrs::MarkFlameLeft(cleared))
+        {
+            context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
+            if (why)
+                SayFlame(bot, why);
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] Father Flame — left at the door: {}", bot->GetName(),
+                     why ? why : "Solakar is dead");
+        }
+        return ObjectiveArriveResult::Running;
+    }
+
+    // --- FlameStart (hook 68) ----------------------------------------------
+    // At the flame stand: once every living member is there and out of combat,
+    // open the chest the way a player's loot does (the spell ends in SendLoot,
+    // which the script listens for).
+    ObjectiveArriveResult FlameStart(Player* bot, AiObjectContext* context, DungeonBossInfo const& /*info*/)
+    {
+        InstanceScript* inst = DcTargeting::GetInstanceScript(bot);
+        if (!inst)
+            return ObjectiveArriveResult::Running;
+
+        uint32 outside = 0;
+        bool inCombat = false;
+        std::string names;
+        ForEachLivingMember(bot, [&](Player* m)
+        {
+            inCombat = inCombat || m->IsInCombat();
+            if (DcUbrs::InFlameMuster(m->GetPositionX(), m->GetPositionY(), m->GetPositionZ()))
+                return;
+            ++outside;
+            names += (names.empty() ? "" : ", ") + m->GetName();
+        });
+
+        DcRunState& run = DcRun::Of(context);
+        uint32 const elapsed = StepElapsedMs(context);
+        bool const atStand = DcUbrs::AtFlameStand(bot->GetPositionX(), bot->GetPositionY());
+        switch (DcUbrs::DecideFlameStart(SolakarState(inst), outside, inCombat, elapsed, atStand))
+        {
+            case DcUbrs::FlameStartStep::Done:
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::FlameStartStep::CapReached:
+                SayFlame(bot, "Solakar Flamewreath was not called: the party was not together and out of combat "
+                              "at Father Flame in time. Going on without him.");
+                LOG_WARN("playerbots.dungeonclear",
+                         "[DC:{}] Father Flame — start cap ({}s) reached, {} member(s) outside, combat {}: {}; "
+                         "not starting the event", bot->GetName(), FLAME_START_CAP_MS / IN_MILLISECONDS, outside,
+                         inCombat ? "yes" : "no", names.empty() ? "none" : names);
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::FlameStartStep::CapChestClosed:
+                SayFlame(bot, "Solakar Flamewreath was not called: the party was at Father Flame, but the "
+                              "chest did not open. Going on without him.");
+                LOG_WARN("playerbots.dungeonclear",
+                         "[DC:{}] Father Flame — start cap ({}s) reached with everyone there and out of combat "
+                         "(tank {}yd from the stand); the chest did not open, not starting the event",
+                         bot->GetName(), FLAME_START_CAP_MS / IN_MILLISECONDS,
+                         uint32(bot->GetExactDist2d(FLAME_LANE[FLAME_LANE_LAST].x, FLAME_LANE[FLAME_LANE_LAST].y)));
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::FlameStartStep::Return:
+                HopToward(bot, FLAME_LANE[FLAME_LANE_LAST].x, FLAME_LANE[FLAME_LANE_LAST].y,
+                          FLAME_LANE[FLAME_LANE_LAST].z);
+                if (!run.Throttled(DcThrottle::UbrsFlameReturnLog, 1000))
+                    LOG_INFO("playerbots.dungeonclear", "[DC:{}] Father Flame — off the stand ({}yd), walking "
+                             "back to the chest", bot->GetName(),
+                             uint32(bot->GetExactDist2d(FLAME_LANE[FLAME_LANE_LAST].x, FLAME_LANE[FLAME_LANE_LAST].y)));
+                return ObjectiveArriveResult::Running;
+            case DcUbrs::FlameStartStep::Wait:
+                StopTank(bot);
+                if (!run.Throttled(DcThrottle::UbrsEventLog, 5000))
+                    LOG_INFO("playerbots.dungeonclear", "[DC:{}] Father Flame — waiting on {} member(s) outside, "
+                             "combat {}: {}", bot->GetName(), outside, inCombat ? "yes" : "no",
+                             names.empty() ? "none" : names);
+                return ObjectiveArriveResult::Running;
+            case DcUbrs::FlameStartStep::Cast:
+                break;
+        }
+
+        StopTank(bot);
+        GameObject* flame = bot->FindNearestGameObject(GO_FATHER_FLAME, FLAME_SCAN);
+        if (!flame || !flame->isSpawned() || bot->IsNonMeleeSpellCast(false))
+            return ObjectiveArriveResult::Running;
+        if (!run.Throttled(DcThrottle::UbrsFlameOpen, FLAME_CAST_FLOOR_MS))
+        {
+            bot->SetFacingToObject(flame);
+            SpellCastResult const r = bot->CastSpell(flame, SPELL_OPEN_FATHER_FLAME, false);
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] Father Flame — opening the chest (spell {}): result {}",
+                     bot->GetName(), SPELL_OPEN_FATHER_FLAME, uint32(r));
+        }
+        return ObjectiveArriveResult::Running;
+    }
+
+    // --- FlameWait (hook 69) -----------------------------------------------
+    // Holds the tank (and so the objective and Solakar's row) while the waves
+    // come and Solakar is fought; the combat engine does the fighting.
+    ObjectiveArriveResult FlameWait(Player* bot, AiObjectContext* context, DungeonBossInfo const& /*info*/)
+    {
+        InstanceScript* inst = DcTargeting::GetInstanceScript(bot);
+        if (!inst)
+            return ObjectiveArriveResult::Running;
+
+        uint32 const quiet = StepElapsedMs(context);
+        switch (DcUbrs::DecideSolakarWait(SolakarIsKilled(inst), SolakarState(inst), quiet))
+        {
+            case DcUbrs::SolakarWaitStep::Done:
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::SolakarWaitStep::Failed:
+                SayFlame(bot, "Solakar Flamewreath's event failed at Father Flame and cannot be started again. "
+                              "Going on without him.");
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::SolakarWaitStep::CapReached:
+                SayFlame(bot, "Solakar Flamewreath is still not dead after " +
+                                  std::to_string(SOLAKAR_WAIT_CAP_MS / IN_MILLISECONDS) +
+                                  "s out of combat at Father Flame. Going on without him.");
+                return ObjectiveArriveResult::Done;
+            case DcUbrs::SolakarWaitStep::Wait:
+                StopTank(bot);
+                if (!DcRun::Of(context).Throttled(DcThrottle::UbrsEventLog, 15000))
+                    LOG_INFO("playerbots.dungeonclear", "[DC:{}] Father Flame — waiting for the waves and Solakar "
+                             "({}s out of combat)", bot->GetName(), quiet / IN_MILLISECONDS);
+                return ObjectiveArriveResult::Running;
+        }
+        return ObjectiveArriveResult::Running;
+    }
+
+    // --- Back from Father Flame (hook 70, event 6) -------------------------
+    bool FlameLaneBackDue(Player* bot, AiObjectContext* context)
+    {
+        return bot && bot->GetMapId() == MAP_ID && bot->IsAlive() &&
+               InBox(FLAME_LANE_AREA, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()) &&
+               !DungeonEventExecutor::IsPersistentAnchoredEventActive(context);
+    }
+
+    // One hop at a time along the lane toward the door; Done once out of the area.
+    ObjectiveArriveResult FlameLaneBack(Player* bot, AiObjectContext* /*context*/, DungeonBossInfo const& /*info*/)
+    {
+        if (!bot->IsAlive() ||
+            !InBox(FLAME_LANE_AREA, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+            return ObjectiveArriveResult::Done;
+        LanePoint const& to = FLAME_LANE[DcUbrs::LaneBackTarget(bot->GetPositionX(), bot->GetPositionY())];
+        HopToward(bot, to.x, to.y, to.z);
+        return ObjectiveArriveResult::Running;
+    }
 }
 
 void RegisterBlackrockSpireHooks(ObjectiveHookRegistry::HookTable& out)
@@ -471,6 +691,10 @@ void RegisterBlackrockSpireHooks(ObjectiveHookRegistry::HookTable& out)
     ObjectiveHookRegistry::AddHook(out, HOOK_EMBERSEER_FREED, &EmberseerFreed);
     ObjectiveHookRegistry::AddHook(out, HOOK_MUSTER_IN_STADIUM, &MusterInStadium);
     ObjectiveHookRegistry::AddHook(out, HOOK_ENSURE_STADIUM_STARTED, &EnsureStadiumStarted);
+    ObjectiveHookRegistry::AddHook(out, HOOK_FLAME_GATE, &FlameGate);
+    ObjectiveHookRegistry::AddHook(out, HOOK_FLAME_START, &FlameStart);
+    ObjectiveHookRegistry::AddHook(out, HOOK_FLAME_WAIT, &FlameWait);
+    ObjectiveHookRegistry::AddHook(out, HOOK_FLAME_LANE_BACK, &FlameLaneBack);
 }
 
 void RegisterBlackrockSpireEvents(std::vector<DungeonEvent>& out)
@@ -609,6 +833,54 @@ void RegisterBlackrockSpireEvents(std::vector<DungeonEvent>& out)
             // Only out-of-combat time counts against it.
             .Timeout(900000)
             .Build());
+
+    // --- FATHER FLAME, ANCHORED ahead of Solakar (index 10) ----------------
+    // Looting the chest starts five timed waves and then Solakar, who has no spawn
+    // of his own, so this objective owns the whole event and his roster row only
+    // carries the order and the kill bit. The anchor is the Rookery door, a point
+    // the run passes anyway: a failed event is dropped there without a detour.
+    //   0. the door
+    //   1. hook 67: leave when he is dead, the event failed or there is no chest
+    //   2. the lane to the flame stand (every leg under 10yd; it passes eggs, see FLAME_LANE)
+    //   3. hook 68: everyone there and out of combat, then open the chest
+    //   4. hook 69: hold until Solakar is dead, or a cap is reached
+    // Steps own the movement (the objective action would stop the tank before every
+    // step), so hooks 68 and 69 stop it themselves. Optional: a step that times out
+    // lets the run go on instead of asking for a human. No PackLeash: its hold makes
+    // the executor restart the step clock and the caps would never be reached.
+    //
+    // PERSISTENT: the waves and Solakar are many fights with gaps.
+    EventBuilder flame(MAP_ID, EVENT_FATHER_FLAME, "Father Flame");
+    flame.Anchored(/*orderIndex*/ 10)
+        .Persistent()
+        .Optional()
+        .StepsOwnMovement()
+        .MoveTo(FLAME_LANE[0].x, FLAME_LANE[0].y, FLAME_LANE[0].z, /*radius*/ 4.0f)
+        .Custom(HOOK_FLAME_GATE)
+        .Timeout(30000);
+    for (uint32 i = 1; i <= FLAME_LANE_LAST; ++i)
+        flame.MoveTo(FLAME_LANE[i].x, FLAME_LANE[i].y, FLAME_LANE[i].z, FLAME_LANE_ARRIVE)
+            .Timeout(LANE_STEP_TIMEOUT_MS);
+    flame.Custom(HOOK_FLAME_START).Timeout(FLAME_START_CAP_MS + FLAME_CAP_STEP_SLACK_MS)
+        .Custom(HOOK_FLAME_WAIT).Timeout(SOLAKAR_WAIT_CAP_MS + FLAME_CAP_STEP_SLACK_MS);
+    out.push_back(flame.Build());
+
+    // --- BACK FROM FATHER FLAME (conditional, event 6) ---------------------
+    // Due whenever the tank stands in the Rookery's south half and the event above
+    // is not running: it walks him along the lane to the door, where the stadium
+    // route takes over (its nearest point is ROOKERY_ROUTE[8]). A second route from
+    // the flame would send a `dc skip` in Emberseer's room to the flame instead.
+    // The Blackfathom "Climb out of the Forgotten Pool" shape. Required, so a walk
+    // that is stuck for a minute says so. Without StepsOwnMovement the action only
+    // cancels a route glide and leaves the hops alone.
+    out.push_back(
+        EventBuilder(MAP_ID, EVENT_FLAME_LANE_BACK, "Back from Father Flame")
+            .Conditional(&FlameLaneBackDue)
+            .Repeatable()
+            .PanelAfterBoss(NPC_SOLAKAR)
+            .Custom(HOOK_FLAME_LANE_BACK)
+            .Timeout(LANE_BACK_TIMEOUT_MS)
+            .Build());
 }
 
 // --- roster patch ----------------------------------------------------------
@@ -625,12 +897,18 @@ void RegisterBlackrockSpireRoster(std::vector<BossRosterPatch>& t)
     // objectives on one key keep insertion order (BRD's Lyceum South/North).
     //
     // Solakar Flamewreath (10264, bit 10) has no static spawn, so BossSpawnIndex
-    // never lists him and there is no row to mark skipByDesign: he stays out of
-    // the run by not being in it. The ubrs wing still names him, for credit.
+    // never lists him: his row is added here at the flame stand, after the Father
+    // Flame objective that summons him. Nothing walks to the row alone
+    // (summonedByObjective), and a skipped objective skips both.
     //
     // The Beast is re-anchored on his pull-back camp (keeping kill-bit 12), the
     // BRD Plugger shape: boss-nav walks the party there instead of to his live,
     // patrolling position, and BossPullbackRegistry has the tank fight him on it.
+    DungeonBossInfo solakar = MakeBossWithBit(NPC_SOLAKAR, MAP_ID, "Solakar Flamewreath",
+                                              FLAME_LANE[FLAME_LANE_LAST].x, FLAME_LANE[FLAME_LANE_LAST].y,
+                                              FLAME_LANE[FLAME_LANE_LAST].z, BIT_SOLAKAR);
+    solakar.summonedByObjective = OBJ(OBJ_FATHER_FLAME);
+
     BossRosterPatch p;
     p.mapId = MAP_ID;
     p.remove = { NPC_THE_BEAST };
@@ -646,6 +924,10 @@ void RegisterBlackrockSpireRoster(std::vector<BossRosterPatch>& t)
         MakeObjective(OBJ(OBJ_BLACKROCK_ALTAR), /*encounterIndex*/ 9, MAP_ID, "Blackrock Altar",
                       ALTAR_STAND_X, ALTAR_STAND_Y, ALTAR_STAND_Z, /*arriveRadius*/ 5.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, EVENT_BLACKROCK_ALTAR),
+        MakeObjective(OBJ(OBJ_FATHER_FLAME), /*encounterIndex*/ 10, MAP_ID, "Father Flame",
+                      FLAME_LANE[0].x, FLAME_LANE[0].y, FLAME_LANE[0].z, /*arriveRadius*/ 6.0f,
+                      /*gateEntry*/ 0, /*hook*/ 0, EVENT_FATHER_FLAME),
+        solakar,
         MakeObjective(OBJ(OBJ_BLACKROCK_STADIUM), /*encounterIndex*/ 11, MAP_ID, "Blackrock Stadium",
                       STADIUM_MUSTER_X, STADIUM_MUSTER_Y, STADIUM_MUSTER_Z, /*arriveRadius*/ 4.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, EVENT_BLACKROCK_STADIUM),
@@ -674,8 +956,10 @@ void RegisterBlackrockSpireRoute()
     // radius, so the tank walks the lane rather than cutting its corners.
     //
     // Keyed on the Blackrock Stadium objective, the next roster target after
-    // Emberseer, and starting in Emberseer's room, where the party stands when
-    // he dies; it ends on that objective's anchor, the muster point.
+    // Solakar, and starting in Emberseer's room, where the party stands when he
+    // dies; it ends on that objective's anchor, the muster point. After the Father
+    // Flame event the tank stands at the Rookery door (point 8), where the follower
+    // picks the route up.
     // Followers still path to the tank with the stock PathGenerator; a trailing
     // bot can clip an egg, and one or two Whelps are a non-event at level 60.
     std::vector<WaypointHint> hints;
@@ -712,8 +996,9 @@ void RegisterBlackrockSpireWings(std::unordered_map<uint32, DungeonWingLayout>& 
     //                  Wyrmthalak (lastEncounterDungeon = 32)
     //   UBRS bits 9-13: Emberseer, Solakar (Father Flame summon), Rend, The
     //                  Beast, Drakkisath (lastEncounterDungeon = 44)
-    // Urok, Gizrul and Solakar have no static spawn, so BossSpawnIndex never
-    // lists them; they are here so credit and counting still resolve.
+    // Urok and Gizrul have no static spawn, so BossSpawnIndex never lists them;
+    // they are here so credit and counting still resolve. Solakar's row comes from
+    // the roster patch, behind the Father Flame objective.
     //
     // UBRS's scripted gates (the roster patch's objectives) are listed with it,
     // each just before the boss it unlocks.
@@ -735,6 +1020,7 @@ void RegisterBlackrockSpireWings(std::unordered_map<uint32, DungeonWingLayout>& 
             OBJ(DcBlackrockSpire::OBJ_DRAGONSPIRE_HALL),  // Dragonspire Hall runes (event 2)
             OBJ(DcBlackrockSpire::OBJ_BLACKROCK_ALTAR),   // Blackrock Altar, Emberseer's release (event 3)
             9816,   // Pyroguard Emberseer
+            OBJ(DcBlackrockSpire::OBJ_FATHER_FLAME),  // Father Flame, the whole Solakar event (event 5)
             10264,  // Solakar Flamewreath
             OBJ(DcBlackrockSpire::OBJ_BLACKROCK_STADIUM),  // Blackrock Stadium, Rend and Gyth (event 4)
             10429,  // Warchief Rend Blackhand

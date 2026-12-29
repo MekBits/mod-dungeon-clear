@@ -653,6 +653,58 @@ namespace DcBlackrockSpire
     // Floor between two forged AT 2026 fires while Rend reads NOT_STARTED.
     constexpr uint32 STADIUM_START_FLOOR_MS = 5000;
 
+    // --- Father Flame and Solakar Flamewreath (events 5 and 6) ------------
+    // Looting the chest (GO 175245, lock 93) starts five timed waves and then
+    // Solakar, who has no spawn of his own. State: GetData(23), 0 not started, 1
+    // running, 2 failed (final: a restart sets 0 and then 2 again), 3 done.
+    // GetBossState(23) is out of range on this map.
+    constexpr uint32 EVENT_FATHER_FLAME = 5;
+    constexpr uint32 EVENT_FLAME_LANE_BACK = 6;
+    constexpr uint32 OBJ_FATHER_FLAME = 5;
+    constexpr uint32 HOOK_FLAME_GATE = 67;
+    constexpr uint32 HOOK_FLAME_START = 68;
+    constexpr uint32 HOOK_FLAME_WAIT = 69;
+    constexpr uint32 HOOK_FLAME_LANE_BACK = 70;
+    constexpr uint32 DATA_SOLAKAR_FLAMEWREATH = 23;
+    constexpr uint32 BIT_SOLAKAR = 10;
+    constexpr uint32 NPC_SOLAKAR = 10264;
+    constexpr uint32 GO_FATHER_FLAME = 175245;
+    // The one Spell.dbc entry that opens lock type 12; the cast ends in SendLoot.
+    constexpr uint32 SPELL_OPEN_FATHER_FLAME = 6477;
+    constexpr float FLAME_SCAN = 100.0f;
+    // Every living member this close to the flame stand (and within the z band),
+    // out of combat, before the chest is opened.
+    constexpr float FLAME_MUSTER_RADIUS = 30.0f;
+    constexpr float FLAME_MUSTER_ZBAND = 8.0f;
+    constexpr uint32 FLAME_CAST_FLOOR_MS = 3000;
+    // Stranded recovery needs 60s to fire, so the start waits at most twice that.
+    constexpr uint32 FLAME_START_CAP_MS = 120000;
+    // Out-of-combat time spent on a running event before dc goes on without him.
+    constexpr uint32 SOLAKAR_WAIT_CAP_MS = 180000;
+    constexpr uint32 FLAME_CAP_STEP_SLACK_MS = 15000;
+    constexpr uint32 LANE_STEP_TIMEOUT_MS = 60000;
+    constexpr uint32 LANE_BACK_TIMEOUT_MS = 60000;
+    constexpr float FLAME_LANE_ARRIVE = 2.0f;
+    // The Rookery's south half; no point of ROOKERY_ROUTE lies in it.
+    constexpr Box FLAME_LANE_AREA = { 45.0f, -345.0f, 88.0f, 112.0f, -262.0f, 98.0f };
+    // From the Rookery door ([0], ROOKERY_ROUTE[8]) to the flame stand ([9], 3.2yd
+    // from the chest). Every leg is under 10yd and on the navmesh; a way along x 101
+    // has navmesh holes. The nearest egg is 2.78yd off and an egg hatches within
+    // 3.39yd, so the lane cannot avoid them. Probed in t/TestBlackrockSpireRouteProbe.
+    constexpr LanePoint FLAME_LANE[] = {
+        {  96.0f, -258.5f, 91.6f },   // 0  the door
+        {  92.5f, -267.0f, 91.6f },
+        {  86.0f, -273.5f, 91.6f },
+        {  83.0f, -282.0f, 91.6f },
+        {  83.0f, -291.5f, 91.6f },
+        {  79.5f, -300.0f, 91.6f },
+        {  79.5f, -309.5f, 91.6f },
+        {  76.5f, -318.5f, 91.6f },
+        {  76.5f, -326.0f, 91.6f },
+        {  76.0f, -331.5f, 91.6f },   // 9  the flame stand
+    };
+    constexpr uint32 FLAME_LANE_LAST = sizeof(FLAME_LANE) / sizeof(FLAME_LANE[0]) - 1;
+
     // --- The Beast and General Drakkisath (no events) ---------------------
     constexpr uint32 NPC_THE_BEAST = 10430;
     constexpr uint32 NPC_GENERAL_DRAKKISATH = 10363;
