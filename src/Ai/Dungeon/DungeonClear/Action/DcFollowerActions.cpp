@@ -1391,7 +1391,7 @@ bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
             cur->GetExactDist2d(leader) <=
                 DcSettings::GetFloat(bot, "PartyMaxSpread") * 1.5f &&
             DcTickMemoAccess::LevelReachable(bot, context, cur) &&
-            !approach.AssistGivenUp(cur->GetGUID(), now))
+            !approach.AssistGivenUp(cur->GetGUID(), now) && !DcTargeting::IsRunningAway(cur))
             target = cur;
     }
 

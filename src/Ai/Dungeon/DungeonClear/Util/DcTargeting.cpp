@@ -1000,7 +1000,7 @@ void DcTargeting::CollectCombatHolders(Unit* member, std::vector<Unit*>& out)
 
     auto const collect = [&out, &seen](Unit* u)
     {
-        if (u && seen.insert(u->GetGUID().GetRawValue()).second)
+        if (u && !IsRunningAway(u) && seen.insert(u->GetGUID().GetRawValue()).second)
             out.push_back(u);
     };
 
@@ -1648,4 +1648,15 @@ Unit* DcTargeting::NearestHostileNearPoint(Player* bot, AiObjectContext* ctx,
         }
     }
     return best;
+}
+
+bool DcTargeting::IsRunningAway(Unit* unit)
+{
+    Creature* const creature = unit ? unit->ToCreature() : nullptr;
+    if (!creature || !creature->IsAlive() || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
+        return false;
+    if (creature->HasUnitState(UNIT_STATE_FLEEING))
+        return true;
+    MovementGeneratorType const move = creature->GetMotionMaster()->GetCurrentMovementGeneratorType();
+    return move == ASSISTANCE_MOTION_TYPE || move == ASSISTANCE_DISTRACT_MOTION_TYPE;
 }

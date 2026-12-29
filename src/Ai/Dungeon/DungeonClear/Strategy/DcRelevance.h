@@ -202,6 +202,8 @@ namespace DcRel
     // freeze the FSM in a holding phase with no clock running (Deadmines workshop,
     // tp-20260815-162044-2: Returning pinned 130-215s). 60 also clears the non-combat
     // ladder it lands in — above HazardVacate (55), below BreakStuckCombat (65).
+    // Every pet owner: recall a pet that chases a runner. One tick, then inert. Above the stock class actions.
+    inline constexpr float CallBackPets           = 60.5f;
     inline constexpr float PullManeuver           = 60.0f; // leader: drag the pack back to camp
     inline constexpr float StayAtCamp             = 60.0f; // follower: pin at camp (role peer of PullManeuver)
     // Survival: move OUT of an active-vacate hazard's pulse. Two shapes, one rung.

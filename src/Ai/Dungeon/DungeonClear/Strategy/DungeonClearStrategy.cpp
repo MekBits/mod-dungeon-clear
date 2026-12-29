@@ -9,6 +9,8 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Multiplier/DungeonClearMultiplier.h"
 #include "Ai/Dungeon/DungeonClear/Strategy/DcRelevance.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Playerbots.h"
 #include "Util/DcPlayerbotsExclusionType.h"
 
@@ -501,6 +503,10 @@ void DungeonClearCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
         "dungeon clear pull maneuver",
         { NextAction("dungeon clear pull maneuver", DcRel::PullManeuver) }));
 
+    triggers.push_back(new TriggerNode(
+        "dungeon clear pet chases runner",
+        { NextAction("dungeon clear call back pets", DcRel::CallBackPets) }));
+
     // Combat-engine hold for held FOLLOWERS. A held follower enters combat the
     // instant the tank aggros (group combat) and switches to this engine, where
     // the non-combat hold-at-camp can't run and PassiveMultiplier explicitly
@@ -728,7 +734,11 @@ void DungeonClearCombatStrategy::InitMultipliers(std::vector<Multiplier*>& multi
 bool DungeonClearCombatStrategy::HasTargetExclusions() const
 {
     Player* const self = botAI ? botAI->GetBot() : nullptr;
-    return self && DcTargetExclusionRegistry::HasRowsFor(self->GetMapId());
+    if (!self)
+        return false;
+    // A dungeon can always hold a runner; elsewhere only the registry's rows exclude anything.
+    Map* const map = self->FindMap();
+    return (map && map->IsDungeon()) || DcTargetExclusionRegistry::HasRowsFor(self->GetMapId());
 }
 
 void DungeonClearCombatStrategy::AppendTargetExclusions(GuidSet& exclusions,
@@ -763,11 +773,32 @@ void DungeonClearCombatStrategy::AppendTargetExclusions(GuidSet& exclusions,
     bool const forTank = type == DcPbExclusion::TankTarget() ||
                          (forAoe && PlayerbotAI::IsTank(self));
 
+    AiObjectContext* context = botAI->GetAiObjectContext();
+
+    // Runners leave the tank's and the melee's pools while there is another attacker: the multiplier bars the
+    // reach toward them, and a mob seeking help holds no aggro, so the tank would pick it first and stand idle.
+    // Ranged bots keep shooting it.
+    if (!forAoe && !PlayerbotAI::IsRanged(self) && AI_VALUE(Player*, DcKey::PartyTank) &&
+        !DcBossStandDown::IsActive(self))
+    {
+        GuidSet runners;
+        bool anotherStays = false;
+        for (ObjectGuid const guid : AI_VALUE(GuidVector, DcKey::Stock::Attackers))
+        {
+            Unit* unit = botAI->GetUnit(guid);
+            if (DcTargeting::IsRunningAway(unit))
+                runners.insert(guid);
+            else if (unit)
+                anotherStays = true;
+        }
+        if (anotherStays)
+            exclusions.insert(runners.begin(), runners.end());
+    }
+
     uint32 const mapId = self->GetMapId();
     if (!DcTargetExclusionRegistry::HasRowsFor(mapId))
         return;
 
-    AiObjectContext* context = botAI->GetAiObjectContext();
     for (ObjectGuid const guid : AI_VALUE(GuidVector, DcKey::Stock::Attackers))
     {
         Unit* unit = botAI->GetUnit(guid);

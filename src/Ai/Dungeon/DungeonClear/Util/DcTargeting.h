@@ -28,6 +28,10 @@ struct RoomAggroBoss;
 class DcTargeting
 {
 public:
+    // A hostile creature running from the fight: feared, or fleeing at low health for help. Whoever follows it
+    // walks into the next pack.
+    static bool IsRunningAway(Unit* unit);
+
     // Returns the closest hostile, alive unit from `possibleTargets` that
     // sits within `range` of the bot AND within `halfAngle` radians of the
     // direction from bot to boss. Nullptr if none. Geometry-only — used as
@@ -172,6 +176,8 @@ public:
     // DropCombatLeftBehind learnt this the hard way and already walks both; the
     // assist pickers did not, and returned nullptr for a fight that was
     // demonstrably happening.
+    //
+    // Runners (IsRunningAway) are left out: every caller walks at what it picks.
     //
     // Read-only: collects, never clears. Callers that DROP combat must still do
     // their own collect-then-clear pass, because CombatReference::EndCombat

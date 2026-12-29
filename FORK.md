@@ -19,6 +19,7 @@ only if it also happens there.
 | A pull camp is measured against the mobs on its own floor, and the camp of the last pull is not used again when it is closer to the target than the tank is | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88) at `cfccacf`, open |
 | Upper Blackrock Spire: a new run starts past the bosses that are dead, and opens the Dragonspine Door first when it is shut | The run walked back to doors and events it had finished | [#93](https://github.com/jrad7/mod-dungeon-clear/pull/93) at `df490e0`, open |
 | Upper Blackrock Spire: `dc on ubrs` starts and fights Solakar Flamewreath | The event was not part of a run | Not sent |
+| In a dungeon clear, neither a bot nor a pet follows a mob that flees | A follower of a fleeing mob walks into the next pack | Not sent |
 
 The commit in the last column is the version of the pull request that is in `mekbits`. When the pull
 request gets new commits, take them here too and change the commit in the table.

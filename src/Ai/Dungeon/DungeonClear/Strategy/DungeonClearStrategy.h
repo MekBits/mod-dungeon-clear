@@ -47,12 +47,10 @@ public:
     // that needs it (Razorgore: killing him before the eggs are gone instakills
     // the raid). The rows live in Data/DcTargetExclusionRegistry.
     //
-    // HasTargetExclusions is the cheap gate mod-playerbots caches per engine, and
-    // it is deliberately MAP-KEYED rather than a flat `true`: a flat true makes
-    // every DC bot on every map rebuild its combat strategy-name list on every
-    // target pick. It stays fresh because the cache is recomputed on every
-    // strategy add/remove and ApplyInstanceStrategies does both on every map
-    // change.
+    // HasTargetExclusions is the cheap gate mod-playerbots caches per engine. It
+    // is MAP-KEYED: true in an instance, where any creature can turn runner, and
+    // on the registry's maps. DcStrategyGate installs this strategy on entering
+    // an instance, which computes the cache there.
     void AppendTargetExclusions(GuidSet& exclusions, TargetValueExclusionType type) override;
     bool HasTargetExclusions() const override;
 };

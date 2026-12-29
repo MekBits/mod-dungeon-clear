@@ -352,6 +352,13 @@ TEST(DungeonClearRelevanceTest, RegroupCombatSitsBelowStockMovers)
 
 // --- ties, each with the partition that makes them safe -------------------
 
+TEST(DungeonClearRelevanceTest, CallingBackPetsOutranksTheStockRotation)
+{
+    // ACTION_EMERGENCY is 90 and stays above; the raid strategies' nodes and the class rotations sit at 60 down.
+    EXPECT_GT(DcRel::CallBackPets, DcRel::PullManeuver);
+    EXPECT_LT(DcRel::CallBackPets, DcRel::HoldFire);
+}
+
 TEST(DungeonClearRelevanceTest, PartitionedTiesAreEqualByDesign)
 {
     // Distinct trigger conditions (keyword vs death), both terminal.

@@ -13,6 +13,8 @@
 #include "Ai/Dungeon/DungeonClear/Action/DungeonClearChatActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/StayDeadAction.h"
 
+#include "Ai/Dungeon/DungeonClear/Action/DcRunnerPets.h"
+
 class DungeonClearActionContext : public NamedObjectContext<Action>
 {
 public:
@@ -44,6 +46,7 @@ public:
         creators["dungeon clear stay at camp"] = &DungeonClearActionContext::stay_at_camp;
         creators["dungeon clear assist camp"] = &DungeonClearActionContext::assist_camp;
         creators["dungeon clear assist camp combat"] = &DungeonClearActionContext::assist_camp_combat;
+        creators["dungeon clear call back pets"] = &DungeonClearActionContext::call_back_pets;
         creators["dungeon clear leader assist"] = &DungeonClearActionContext::leader_assist;
         creators["dungeon clear regroup combat"] = &DungeonClearActionContext::regroup_combat;
         creators["dungeon clear heal reposition"] = &DungeonClearActionContext::heal_reposition;
@@ -106,6 +109,7 @@ private:
     static Action* disable_on_death(PlayerbotAI* ai) { return new DungeonClearDisableOnDeathAction(ai); }
     static Action* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyAction(ai); }
     static Action* disable_on_cleared(PlayerbotAI* ai) { return new DungeonClearDisableOnClearedAction(ai); }
+    static Action* call_back_pets(PlayerbotAI* ai) { return new DungeonClearCallBackPetsAction(ai); }
     static Action* break_stuck_combat(PlayerbotAI* ai) { return new DungeonClearBreakStuckCombatAction(ai); }
     static Action* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedAction(ai); }
     static Action* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedAction(ai); }

@@ -304,6 +304,23 @@ static bool ChaseWakesSleepingRoomBoss(Player* bot, AiObjectContext* context, Ac
         chaseEnd, DcEngageGeometry::RoomAggroSphereRadius(tank, boss), boss->IsInCombat());
 }
 
+// A RUNNER: no stock reach, gap-closer or pet send toward a creature that runs from the fight. Each reach is a
+// new leg toward where the target stands now, so repeating it follows the runner into the next pack.
+static bool ChasesARunner(Player* bot, AiObjectContext* context, Action* action)
+{
+    std::string targetName;
+    if (action->getName() == "pet attack")
+        targetName = "current target";
+    else if (auto* reach = dynamic_cast<ReachTargetAction*>(action))
+        targetName = reach->GetTargetName();
+    else if (auto* leap = dynamic_cast<CastReachTargetSpellAction*>(action))
+        targetName = leap->GetTargetName();
+    else
+        return false;
+    return context->GetValue<Player*>(DcKey::PartyTank)->Get() &&
+           DcTargeting::IsRunningAway(context->GetValue<Unit*>(targetName)->Get());
+}
+
 static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
 {
     return DcCampHolds::Blocks(name,
@@ -598,6 +615,10 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
     // hands the fight to the playerbots raid strategy, which rules on its own leaps.
     if (DcEscapeLeap::IsBanned(name) && AI_VALUE(Player*, DcKey::PartyTank) &&
         !DcBossStandDown::IsActive(bot))
+        return 0.0f;
+
+    // Above the fast path: the reaches are stock actions.
+    if (ChasesARunner(bot, context, action) && !DcBossStandDown::IsActive(bot))
         return 0.0f;
 
     // The Lyceum's close-up, chase half — see LyceumChaseLeavesThePack above.

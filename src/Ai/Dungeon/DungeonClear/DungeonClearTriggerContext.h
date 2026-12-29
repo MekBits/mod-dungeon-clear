@@ -10,6 +10,8 @@
 #include "NamedObjectContext.h"
 #include "Ai/Dungeon/DungeonClear/Trigger/DungeonClearTriggers.h"
 
+#include "Ai/Dungeon/DungeonClear/Action/DcRunnerPets.h"
+
 class DungeonClearTriggerContext : public NamedObjectContext<Trigger>
 {
 public:
@@ -45,6 +47,7 @@ public:
         creators["dungeon clear leader assist"] = &DungeonClearTriggerContext::leader_assist;
         creators["dungeon clear objective engage combat"] = &DungeonClearTriggerContext::objective_engage_combat;
         creators["dungeon clear regroup combat"] = &DungeonClearTriggerContext::regroup_combat;
+        creators["dungeon clear pet chases runner"] = &DungeonClearTriggerContext::pet_chases_runner;
         creators["dungeon clear break stuck combat"] = &DungeonClearTriggerContext::break_stuck_combat;
         creators["dungeon clear heal reposition"] = &DungeonClearTriggerContext::heal_reposition;
         creators["dungeon clear hazard vacate"] = &DungeonClearTriggerContext::hazard_vacate;
@@ -108,6 +111,7 @@ private:
     static Trigger* leader_assist(PlayerbotAI* ai) { return new DungeonClearLeaderAssistTrigger(ai); }
     static Trigger* objective_engage_combat(PlayerbotAI* ai) { return new DungeonClearObjectiveEngageCombatTrigger(ai); }
     static Trigger* regroup_combat(PlayerbotAI* ai) { return new DungeonClearRegroupCombatTrigger(ai); }
+    static Trigger* pet_chases_runner(PlayerbotAI* ai) { return new DungeonClearPetChasesRunnerTrigger(ai); }
     static Trigger* break_stuck_combat(PlayerbotAI* ai) { return new DungeonClearBreakStuckCombatTrigger(ai); }
     static Trigger* heal_reposition(PlayerbotAI* ai) { return new DungeonClearHealRepositionTrigger(ai); }
     static Trigger* hazard_vacate(PlayerbotAI* ai) { return new DungeonClearHazardVacateTrigger(ai); }
