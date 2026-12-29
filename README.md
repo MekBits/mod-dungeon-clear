@@ -1,5 +1,8 @@
 # mod-dungeon-clear
 
+> This is the MekBits fork of [jrad7/mod-dungeon-clear](https://github.com/jrad7/mod-dungeon-clear).
+> [FORK.md](FORK.md) lists what is different.
+
 Autonomous dungeon-clearing mode for **mod-playerbots** tank bots, packaged as a
 drop-in AzerothCore module. A tank bot drives the party from boss to boss,
 clearing trash, pathing the layout, pausing for loot, resting between fights, and
