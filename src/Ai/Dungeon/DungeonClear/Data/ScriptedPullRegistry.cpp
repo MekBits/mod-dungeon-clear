@@ -17,6 +17,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Playerbots.h"
 
@@ -706,6 +707,69 @@ namespace
         }
     }
 
+    // --- Temple of Ahn'Qiraj (531) — two trash pulls a boss otherwise joins ------
+    //
+    // THE OBSIDIAN ERADICATORS below Skeram.
+    //
+    // Two Eradicators walk the floor under Skeram's platform. Waypoints 876520 stay on it, at
+    // least 60yd from him. Waypoints 876530 loop past him on the upper floor, within 46yd, and
+    // only 18-21 of them are 50yd or more away. Following that one up wakes him, so the tank waits
+    // on the lower floor, on 876520's own points, until the one to tag is clear of him.
+    uint32 constexpr AQ40_MAP        = 531;
+    uint32 constexpr AQ40_SKERAM     = 15263;
+    uint32 constexpr AQ40_ERADICATOR = 15262;
+    uint32 constexpr AQ40_VEM         = 15544;
+    uint32 constexpr AQ40_GUARDIAN    = 15233;
+    uint32 constexpr AQ40_BRAINWASHER = 15247;
+
+    float constexpr AQ40_SKERAM_X = -8346.05f, AQ40_SKERAM_Y = 2080.98f, AQ40_SKERAM_Z = 125.73f;
+    // His aggro reach against a level-60 raid is ~42yd on the core's data, less under
+    // mod-individual-progression.
+    float constexpr AQ40_SKERAM_KEEP_OFF = 50.0f;
+
+    void AddTempleOfAhnQirajRows(std::vector<ScriptedPullStage>& t)
+    {
+        ScriptedPullStage s;
+        s.mapId       = AQ40_MAP;
+        s.bossEntry   = AQ40_SKERAM;
+        s.order       = 0;
+        s.name        = "Ahn'Qiraj — the Obsidian Eradicators below Skeram";
+        // On the ramp in: the lower path runs through the floor below, and its walker must not
+        // meet the passive raid.
+        s.campX       = -8270.0f;  s.campY  = 2145.0f;  s.campZ  = 123.80f;
+        s.standX      = -8277.97f; s.standY = 2116.79f; s.standZ = 118.30f;
+        s.waitX       = s.standX;  s.waitY  = s.standY; s.waitZ  = s.standZ;
+        // Tag the one furthest from him first.
+        s.avoidX      = AQ40_SKERAM_X; s.avoidY = AQ40_SKERAM_Y; s.avoidZ = AQ40_SKERAM_Z;
+        // Both paths on both floors, not the third Eradicator by the entrance.
+        s.packX       = -8335.0f;  s.packY  = 2090.0f;  s.packZ  = 131.5f;
+        s.packRadius  = 75.0f;
+        s.packZBand   = 20.0f;
+        // Arms past the third Eradicator's path, so the plan never takes over with him still up.
+        s.armX        = -8295.0f;  s.armY   = 2095.0f;  s.armZ   = 118.30f;
+        s.armRadius   = 30.0f;
+        s.entries       = {AQ40_ERADICATOR};
+        s.gateBossEntry = AQ40_SKERAM;
+        s.gateKeepOff   = AQ40_SKERAM_KEEP_OFF;
+        t.push_back(s);
+
+        // THE BRAINWASHER PACK before the Bug Trio. Vem walks to 33yd from where it stands, so a
+        // fight there draws the trio in. The camp is south of it on the route in, over 100yd from Vem's path.
+        ScriptedPullStage b;
+        b.mapId      = AQ40_MAP;
+        b.bossEntry  = AQ40_VEM;
+        b.order      = 1;
+        b.name       = "Ahn'Qiraj — the Brainwasher pack before the Bug Trio";
+        b.campX      = -8577.0f; b.campY  = 2050.0f; b.campZ  = 2.2f;
+        b.standX     = -8567.0f; b.standY = 2091.0f; b.standZ = -1.0f;
+        b.packX      = -8546.0f; b.packY  = 2122.0f; b.packZ  = -2.0f;
+        b.packRadius = 20.0f;
+        b.packZBand  = 10.0f;
+        b.armRadius  = 80.0f;
+        b.entries    = {AQ40_GUARDIAN, AQ40_BRAINWASHER};
+        t.push_back(b);
+    }
+
     std::vector<ScriptedPullStage> const& Table()
     {
         static std::vector<ScriptedPullStage> const kStages = []
@@ -865,6 +929,7 @@ namespace
 
             AddBlackwingLairRows(t);
             AddFiremawRows(t);
+            AddTempleOfAhnQirajRows(t);
 
             std::stable_sort(t.begin(), t.end(),
                              [](ScriptedPullStage const& a, ScriptedPullStage const& b)
@@ -997,10 +1062,15 @@ Unit* ScriptedPullRegistry::NearestPackMember(Player* bot, AiObjectContext* ctx,
     DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     Position const stand(s.standX, s.standY, s.standZ);
     Position const avoid(s.avoidX, s.avoidY, s.avoidZ);
-    return DcTargeting::NearestHostileNearPoint(bot, ctx, s.packX, s.packY, s.packZ,
-                                                s.packRadius, s.packZBand, &s.entries,
-                                                &stand, pull.abortTarget,
-                                                s.HasAvoidAnchor() ? &avoid : nullptr);
+    auto const find = [&](bool reachableOnly)
+    {
+        return DcTargeting::NearestHostileNearPoint(bot, ctx, s.packX, s.packY, s.packZ,
+                                                    s.packRadius, s.packZBand, &s.entries,
+                                                    &stand, pull.abortTarget,
+                                                    s.HasAvoidAnchor() ? &avoid : nullptr, reachableOnly);
+    };
+    Unit* const member = find(true);
+    return member || s.gateKeepOff <= 0.0f ? member : find(false);
 }
 
 ScriptedPullStage const* ScriptedPullRegistry::DueStage(Player* bot, AiObjectContext* ctx)
@@ -1060,13 +1130,17 @@ bool ScriptedPullRegistry::IsStageTarget(ScriptedPullStage const& s, Unit const*
            InPack(s, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ());
 }
 
-bool ScriptedPullRegistry::GateHolds(Player* bot, AiObjectContext* ctx, ScriptedPullStage const& s)
+bool ScriptedPullRegistry::GateHolds(Player* bot, AiObjectContext* ctx, ScriptedPullStage const& s, Unit* pack)
 {
     if (!bot || !ctx || !s.gateBossEntry)
         return false;
     Creature const* const boss = DcTargeting::GetLiveBoss(bot, ctx, s.gateBossEntry);
     if (!boss)
         return false;
+    if (s.gateKeepOff > 0.0f)
+        return boss->IsAlive() &&
+               (!pack || DcKeepOffHolds(pack->GetExactDist2d(boss),
+                                        DcEngageGeometry::IsEngageReachable(bot, pack), s.gateKeepOff));
     DcPatrolBoss seen{boss->IsAlive(),      boss->IsInCombat(),   boss->isMoving(),
                       boss->GetPositionX(), boss->GetPositionY(), boss->GetOrientation()};
     if (boss->GetMotionMaster()->GetCurrentMovementGeneratorType() == WAYPOINT_MOTION_TYPE)
