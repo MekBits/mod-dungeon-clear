@@ -10,17 +10,18 @@ only if it also happens there.
 
 | Change | Why | Upstream |
 |---|---|---|
-| Blackwing Lair: Firemaw's three packs are pulled one at a time into Broodlord's room | Firemaw walks through the room his packs stand in and joins the fight | [#96](https://github.com/jrad7/mod-dungeon-clear/pull/96), open |
-| Blackwing Lair: the raid gathers behind the wall and the run pauses before Firemaw | The player decides when the boss is pulled | [#97](https://github.com/jrad7/mod-dungeon-clear/pull/97), open |
-| Bots do not loot from a fixed camp while the pack lives | A corpse draws a bot out of the camp and into the next mobs | [#95](https://github.com/jrad7/mod-dungeon-clear/pull/95), open |
+| Blackwing Lair: Firemaw's three packs are pulled one at a time into Broodlord's room | Firemaw walks through the room his packs stand in and joins the fight | [#96](https://github.com/jrad7/mod-dungeon-clear/pull/96) at `6f8501c`, open |
+| Blackwing Lair: the raid gathers behind the wall and the run pauses before Firemaw | The player decides when the boss is pulled | [#97](https://github.com/jrad7/mod-dungeon-clear/pull/97) at `85bea51`, open |
+| Bots do not loot from a fixed camp while the pack lives | A corpse draws a bot out of the camp and into the next mobs | [#95](https://github.com/jrad7/mod-dungeon-clear/pull/95) at `834a911`, open |
 | Blackwing Lair: the first Death Talon pack is fought down the long hall | A charge can throw bots into the second pack | Not sent |
 | Blackwing Lair: Flamegor is fought at the foot of Ebonroc's stairs | Three Wyrmguards stand behind him | Not sent |
-| `dc fast`: a fast mode for one run | The player can choose speed for one run without changing the server's settings | [#78](https://github.com/jrad7/mod-dungeon-clear/pull/78), open |
-| A pull camp is measured against the mobs on its own floor | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88), open |
-| Upper Blackrock Spire: a new run starts past the bosses that are dead | The run walked back to doors and events it had finished | [#93](https://github.com/jrad7/mod-dungeon-clear/pull/93), open |
+| `dc fast`: a fast mode for one run | The player can choose speed for one run without changing the server's settings. It never makes a setting slower, and the party still stops when a healer is at 20 % mana | [#78](https://github.com/jrad7/mod-dungeon-clear/pull/78) at `7065f30`, open |
+| A pull camp is measured against the mobs on its own floor, and the camp of the last pull is not used again when it is closer to the target than the tank is | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88) at `cfccacf`, open |
+| Upper Blackrock Spire: a new run starts past the bosses that are dead, and opens the Dragonspine Door first when it is shut | The run walked back to doors and events it had finished | [#93](https://github.com/jrad7/mod-dungeon-clear/pull/93) at `df490e0`, open |
 | Upper Blackrock Spire: `dc on ubrs` starts and fights Solakar Flamewreath | The event was not part of a run | Not sent |
 
-The code of an open pull request can differ from the code here.
+The commit in the last column is the version of the pull request that is in `mekbits`. When the pull
+request gets new commits, take them here too and change the commit in the table.
 
 ## Rules for changes
 

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -416,17 +417,21 @@ TEST(DcBlackrockSpireTest, NoPenaltyRowTaxesTheRookeryFloor)
 
 // The authored crossing: registered for the leg out of Emberseer's room, every
 // leg short, the measured lane walked point for point with a tight arrive radius.
+// It starts at the Dragonspine Door: a new run with Emberseer dead comes from the
+// instance portal, through the hall, and reads its progress off this route.
 TEST(DcBlackrockSpireTest, RookeryAnchorRouteWalksTheLane)
 {
     std::vector<WaypointHint> const* hints =
         DungeonClearRouteRegistry::Get(B::MAP_ID, DUNGEON_DIFFICULTY_NORMAL, Obj(B::OBJ_BLACKROCK_STADIUM));
     ASSERT_NE(hints, nullptr);
-    constexpr std::size_t kN = sizeof(B::ROOKERY_ROUTE) / sizeof(B::ROOKERY_ROUTE[0]);
+    constexpr std::size_t kHall = std::size(B::HALL_ROUTE);
+    constexpr std::size_t kN = kHall + std::size(B::ROOKERY_ROUTE);
     ASSERT_EQ(hints->size(), kN);
 
-    // Starts in Emberseer's room (where he dies), ends on the stadium objective's
-    // anchor, the muster point.
-    EXPECT_LT(std::hypot((*hints)[0].x - 144.4f, (*hints)[0].y - -258.0f), 10.0f);
+    // Starts at the Dragonspine Door, passes Emberseer's room (where he dies),
+    // ends on the stadium objective's anchor, the muster point.
+    EXPECT_LT(std::hypot((*hints)[0].x - 126.9f, (*hints)[0].y - -319.1f), 5.0f) << "GO_DRAGONSPINE_DOOR";
+    EXPECT_LT(std::hypot((*hints)[kHall].x - 144.4f, (*hints)[kHall].y - -258.0f), 12.0f);
     EXPECT_LT(std::hypot(hints->back().x - B::STADIUM_MUSTER_X, hints->back().y - B::STADIUM_MUSTER_Y), 0.5f);
     // The leg out of Emberseer's room leads to the stadium objective: right after
     // Solakar, who is never walked to alone.
@@ -443,13 +448,13 @@ TEST(DcBlackrockSpireTest, RookeryAnchorRouteWalksTheLane)
     for (B::LanePoint const& l : B::ROOKERY_LANE)
     {
         bool found = false;
-        for (uint32 i = B::ROOKERY_ROUTE_LANE_FIRST; i <= B::ROOKERY_ROUTE_LANE_LAST; ++i)
+        for (std::size_t i = kHall + B::ROOKERY_ROUTE_LANE_FIRST; i <= kHall + B::ROOKERY_ROUTE_LANE_LAST; ++i)
             found = found || (std::fabs((*hints)[i].x - l.x) < 0.01f && std::fabs((*hints)[i].y - l.y) < 0.01f);
         EXPECT_TRUE(found) << "lane point (" << l.x << ", " << l.y << ")";
     }
     for (std::size_t i = 0; i < kN; ++i)
     {
-        bool const lane = i >= B::ROOKERY_ROUTE_LANE_FIRST && i <= B::ROOKERY_ROUTE_LANE_LAST;
+        bool const lane = i >= kHall + B::ROOKERY_ROUTE_LANE_FIRST && i <= kHall + B::ROOKERY_ROUTE_LANE_LAST;
         EXPECT_FLOAT_EQ((*hints)[i].arriveRadius, lane ? B::ROOKERY_ANCHOR_ARRIVE : WaypointHint{}.arriveRadius)
             << "anchor " << i;
     }
@@ -644,21 +649,16 @@ namespace
         return best;
     }
 
-    std::size_t NearestRoutePoint(float x, float y, float z)
+    // The stadium route's nearest point, counted from ROOKERY_ROUTE[0]: HALL_ROUTE is below 0.
+    int NearestRoutePoint(float x, float y, float z)
     {
-        std::size_t best = 0;
-        float bestD = 1e30f;
-        for (std::size_t i = 0; i < sizeof(B::ROOKERY_ROUTE) / sizeof(B::ROOKERY_ROUTE[0]); ++i)
-        {
-            B::LanePoint const& r = B::ROOKERY_ROUTE[i];
-            float const d = (r.x - x) * (r.x - x) + (r.y - y) * (r.y - y) + (r.z - z) * (r.z - z);
-            if (d < bestD)
-            {
-                bestD = d;
-                best = i;
-            }
-        }
-        return best;
+        std::vector<B::LanePoint> route(std::begin(B::HALL_ROUTE), std::end(B::HALL_ROUTE));
+        route.insert(route.end(), std::begin(B::ROOKERY_ROUTE), std::end(B::ROOKERY_ROUTE));
+        auto const distSq = [x, y, z](B::LanePoint const& r)
+        { return (r.x - x) * (r.x - x) + (r.y - y) * (r.y - y) + (r.z - z) * (r.z - z); };
+        auto const nearest = std::min_element(route.begin(), route.end(), [&distSq](auto const& a, auto const& b)
+        { return distSq(a) < distSq(b); });
+        return static_cast<int>(nearest - route.begin()) - static_cast<int>(std::size(B::HALL_ROUTE));
     }
 
     // The event 6 walk in 0.5yd steps, straight at LaneBackTarget's point. `perStep`
@@ -888,7 +888,7 @@ TEST(DcBlackrockSpireTest, TheWayBackLeavesTheAreaAtTheDoorFromTheLane)
         EXPECT_GE(w.nearestEgg, 2.5f) << "lane point " << i;
         if (w.left)
         {
-            std::size_t const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
+            int const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
             EXPECT_TRUE(near == 8 || near == 9) << "lane point " << i << " leaves nearest to route point " << near;
         }
         if (i + 1 < kLane)
@@ -899,7 +899,7 @@ TEST(DcBlackrockSpireTest, TheWayBackLeavesTheAreaAtTheDoorFromTheLane)
             EXPECT_TRUE(m.left) << "middle of leg " << i;
             EXPECT_FALSE(m.rose) << "middle of leg " << i;
             EXPECT_GE(m.nearestEgg, 2.5f) << "middle of leg " << i;
-            std::size_t const near = NearestRoutePoint(m.exitX, m.exitY, B::FLAME_LANE[1].z);
+            int const near = NearestRoutePoint(m.exitX, m.exitY, B::FLAME_LANE[1].z);
             EXPECT_TRUE(near == 8 || near == 9) << "middle of leg " << i << " leaves nearest to route point " << near;
         }
     }
@@ -921,18 +921,20 @@ TEST(DcBlackrockSpireTest, TheWayBackLeavesTheAreaFromAnywhereOnTheFloor)
             EXPECT_FALSE(w.rose) << "(" << x << ", " << y << ")";
             if (w.left)
             {
-                std::size_t const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
-                EXPECT_GE(near, 7u) << "(" << x << ", " << y << ")";
-                EXPECT_LE(near, 9u) << "(" << x << ", " << y << ")";
+                int const near = NearestRoutePoint(w.exitX, w.exitY, B::FLAME_LANE[1].z);
+                EXPECT_GE(near, 7) << "(" << x << ", " << y << ")";
+                EXPECT_LE(near, 9) << "(" << x << ", " << y << ")";
             }
         }
     EXPECT_GT(starts, 1000u);
 }
 
-// A tank who stands in Emberseer's room starts the stadium route at its first points.
-TEST(DcBlackrockSpireTest, FromEmberseersRoomTheRouteStartsAtItsFirstPoints)
+// A tank who stands in Emberseer's room joins the stadium route there, past the hall.
+TEST(DcBlackrockSpireTest, FromEmberseersRoomTheRouteIsJoinedPastTheHall)
 {
-    EXPECT_LE(NearestRoutePoint(143.0f, -265.75f, 95.66f), 5u);
+    int const near = NearestRoutePoint(143.0f, -265.75f, 95.66f);
+    EXPECT_GE(near, 0);
+    EXPECT_LE(near, 5);
     EXPECT_FALSE(B::InBox(B::FLAME_LANE_AREA, 143.0f, -265.75f, 95.66f));
 }
 
