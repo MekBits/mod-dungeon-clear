@@ -354,8 +354,9 @@ public:
     bool IsActive() override;
 };
 
-// Follower-only, non-combat. Fires while this bot's leader is in a holding pull
-// phase (Forming/Advancing/Returning). Drives DungeonClearHoldAtCampAction,
+// Follower-only, non-combat engine. Fires while this bot's leader is in a holding pull
+// phase (Forming/Advancing/Returning), in combat too while that hold is passive.
+// Drives DungeonClearHoldAtCampAction,
 // which puts the bot passive and parks it at the camp instead of trailing the
 // tank into the pull. Outranks follow-tank so the party stays put while the tank
 // pulls. (Passive removal is handled centrally by ReapStrandedPassives.)
@@ -476,7 +477,7 @@ public:
 // `drop target` (relevance 99) moves a bot to BOT_STATE_NON_COMBAT without clearing
 // the core flag, and nothing moves it back while a DC run suppresses the stock
 // attack/pull actions that call ChangeEngine(BOT_STATE_COMBAT). A bot in that state
-// is flagged with every non-combat rung bailing on IsInCombat() and every combat rung
+// is flagged, non-combat rungs bailing (bar a passive camp hold) and every combat rung
 // out of reach — which, while this hatch was combat-only, included the hatch itself.
 // See DungeonClearStrategy for the live case.
 class DungeonClearBreakStuckCombatTrigger : public Trigger

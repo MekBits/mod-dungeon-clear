@@ -720,8 +720,8 @@ public:
     bool Execute(Event event) override;
 };
 
-// Non-combat engine: holds the party at camp while the leader pulls and the
-// follower is OUT of combat (DungeonClearHoldAtCampTrigger).
+// Non-combat engine: holds the party at camp while the leader pulls
+// (DungeonClearHoldAtCampTrigger).
 class DungeonClearHoldAtCampAction : public DungeonClearCampHoldActionBase
 {
 public:

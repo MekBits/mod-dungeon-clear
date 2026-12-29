@@ -95,6 +95,9 @@ namespace
             // script turns combat movement off, so the force skips AttackStart
             // (see DcForceBossAggroOnTank): it would cancel that flight.
             { 309, 14517, -12286.9f, -1384.0f, 132.9f, 40.0f, false },
+            // Blackwing Lair — Flamegor. Three Wyrmguards stand 37yd behind him and join
+            // a fight at his spawn. Camp: DcBlackwingLair::FLAMEGOR_CAMP_*.
+            { 469, 11981, -7398.0f, -958.0f, 465.15f, 0.0f, false },
         };
         return rows;
     }

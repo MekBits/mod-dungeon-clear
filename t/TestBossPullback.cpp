@@ -77,6 +77,40 @@ TEST(DungeonClearBossPullbackTest, PluggerIsFoughtPastTheBarDoor)
     EXPECT_TRUE(found) << "Plugger's roster row must be re-anchored on the camp";
 }
 
+TEST(DungeonClearBossPullbackTest, FlamegorIsFoughtAtTheFootOfEbonrocsStairs)
+{
+    namespace B = DcBlackwingLair;
+    BossPullback const* row = BossPullbackRegistry::Find(B::MAP_ID, B::NPC_FLAMEGOR);
+    ASSERT_NE(row, nullptr);
+    EXPECT_FLOAT_EQ(row->campX, B::FLAMEGOR_CAMP_X);
+    EXPECT_FLOAT_EQ(row->campY, B::FLAMEGOR_CAMP_Y);
+    EXPECT_FLOAT_EQ(row->campZ, B::FLAMEGOR_CAMP_Z);
+    // He wanders only 10yd: the ordinary tag is enough.
+    EXPECT_FLOAT_EQ(row->forceAggroRange, 0.0f);
+    EXPECT_FALSE(row->summonWhenStuckBelow);
+    // Far from his spawn.
+    EXPECT_GT(std::hypot(row->campX + 7407.94f, row->campY + 1031.04f), 70.0f);
+
+    bool found = false;
+    for (BossRosterPatch const& patch : BossRosterRegistry::AllPatches())
+    {
+        if (patch.mapId != B::MAP_ID)
+            continue;
+        for (DungeonBossInfo const& b : patch.add)
+        {
+            if (b.entry != B::NPC_FLAMEGOR)
+                continue;
+            found = true;
+            EXPECT_EQ(b.kind, DungeonAnchorKind::Boss);
+            EXPECT_EQ(b.inheritCompletionFrom, B::NPC_FLAMEGOR) << "keeps his own kill-bit";
+            EXPECT_FLOAT_EQ(b.x, row->campX);
+            EXPECT_FLOAT_EQ(b.y, row->campY);
+            EXPECT_FLOAT_EQ(b.z, row->campZ);
+        }
+    }
+    EXPECT_TRUE(found) << "Flamegor's roster row must be anchored on the camp";
+}
+
 TEST(DungeonClearBossPullbackTest, GhazanIsNoLongerPulledBack)
 {
     // The regression guard. He is an ordinary boss now — normal walk-in, normal

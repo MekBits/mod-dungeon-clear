@@ -454,7 +454,8 @@ float DungeonClearMultiplier::GetValue(Action* action)
     // opened on the pack at its spawn (tr-20260923-171623-1). The off-tank's
     // "tank assist" is the same picker and ran it 27yd off camp. Only while
     // passive: between pulls and at Engage the party must still defend itself.
-    if (name == "dps assist" || name == "tank assist")
+    // "bwl flamegor avoid breath" outranks hold-at-camp and runs toward his spawn.
+    if (name == "dps assist" || name == "tank assist" || name == "bwl flamegor avoid breath")
     {
         Position camp;
         bool passive = false;

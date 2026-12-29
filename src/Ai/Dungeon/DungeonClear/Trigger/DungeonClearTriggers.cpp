@@ -1503,7 +1503,7 @@ bool DungeonClearPullManeuverTrigger::IsActive()
 
 bool DungeonClearHoldAtCampTrigger::IsActive()
 {
-    if (!bot || bot->isDead() || bot->IsInCombat())
+    if (!bot || bot->isDead())
         return false;
     // The leader drives the pull; it never holds at its own camp.
     if (DcLeaderSignal::IsDungeonClearLeader(bot))
@@ -1515,7 +1515,9 @@ bool DungeonClearHoldAtCampTrigger::IsActive()
     // action only during the holding phases (see GetLeaderCampHold's passiveOut).
     Position camp;
     bool passive = false;
-    return DcLeaderSignal::GetLeaderCampHold(bot, camp, passive);
+    // A passive hold covers a flagged follower still on this engine, where the combat
+    // twin never runs: a dragged boss can put the whole raid in combat.
+    return DcLeaderSignal::GetLeaderCampHold(bot, camp, passive) && (passive || !bot->IsInCombat());
 }
 
 bool DungeonClearHoldAtCampCombatTrigger::IsActive()

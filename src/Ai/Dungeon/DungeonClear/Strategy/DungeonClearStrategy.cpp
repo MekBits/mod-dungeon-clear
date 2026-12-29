@@ -241,7 +241,7 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     // for the whole duration of a run.
     //
     // So a flagged bot can sit on the non-combat engine forever, and DC's rungs are
-    // partitioned by the FLAG: the non-combat rungs bail on IsInCombat(), the combat
+    // partitioned by the FLAG: non-combat rungs bail on it (bar a passive hold), the combat
     // rungs live on an engine it has left. Nothing is live on either side — including
     // this hatch, which was registered in the combat strategy only and so was blind
     // in exactly the state it exists for.

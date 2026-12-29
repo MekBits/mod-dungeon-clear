@@ -2828,6 +2828,12 @@ namespace DcBlackwingLair
     constexpr float CHROMA_HOME_Y = -1069.718f;
     constexpr float CHROMA_HOME_Z = 476.59094f;
 
+    // Where Flamegor is fought (BossPullbackRegistry), and his roster anchor: the
+    // foot of Ebonroc's stairs, where Ebonroc's Wyrmguard pack stood.
+    constexpr float FLAMEGOR_CAMP_X = -7398.0f;
+    constexpr float FLAMEGOR_CAMP_Y = -958.0f;
+    constexpr float FLAMEGOR_CAMP_Z = 465.15f;
+
     // How far from the LEVER the leader may be and still read the cage as due.
     // Wide enough to cover the whole chamber — the standoff the approach parks
     // the tank at is ~47yd out, by the cage door, the muster spread adds to that,

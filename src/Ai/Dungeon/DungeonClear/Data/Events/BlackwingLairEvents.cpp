@@ -819,6 +819,18 @@ void RegisterBlackwingLairRoster(std::vector<BossRosterPatch>& t)
                              /*completionFrom*/ DcBlackwingLair::NPC_CHROMAGGUS,
                              /*orderOverride*/ 7));
 
+    // FLAMEGOR IS PULLED BACK, so his anchor is his BossPullbackRegistry camp:
+    // the raid walks there and the tank fetches him. Re-added for the same reason
+    // as Chromaggus.
+    p.remove.push_back(DcBlackwingLair::NPC_FLAMEGOR);
+    p.add.push_back(MakeBoss(DcBlackwingLair::NPC_FLAMEGOR,
+                             DcBlackwingLair::MAP_ID, "Flamegor",
+                             DcBlackwingLair::FLAMEGOR_CAMP_X,
+                             DcBlackwingLair::FLAMEGOR_CAMP_Y,
+                             DcBlackwingLair::FLAMEGOR_CAMP_Z,
+                             /*completionFrom*/ DcBlackwingLair::NPC_FLAMEGOR,
+                             /*orderOverride*/ 6));
+
     // NEFARIAN IS NOT DERIVED AT ALL. He has a kill-credit row (instance_encounters
     // 617) but NO creature spawn — he is summoned mid-fight — and BossSpawnIndex
     // walks the spawn table, so the auto-roster ends at Chromaggus and the run
@@ -840,8 +852,8 @@ void RegisterBlackwingLairRoster(std::vector<BossRosterPatch>& t)
                                     /*orderOverride*/ 8));
 
     // instance_encounters 610-617, in their own order — the classic clear path.
-    // Chromaggus and Nefarian are absent because they are re-added above with
-    // their order keys already stamped; `reorder` only touches entries that
+    // Flamegor, Chromaggus and Nefarian are absent because they are re-added above
+    // with their order keys already stamped; `reorder` only touches entries that
     // survived the removal.
     p.reorder = {
         { 12435, 1 },  // Razorgore the Untamed
@@ -849,7 +861,6 @@ void RegisterBlackwingLairRoster(std::vector<BossRosterPatch>& t)
         { 12017, 3 },  // Broodlord Lashlayer
         { 11983, 4 },  // Firemaw
         { 14601, 5 },  // Ebonroc
-        { 11981, 6 },  // Flamegor
     };
 
     t.push_back(std::move(p));
