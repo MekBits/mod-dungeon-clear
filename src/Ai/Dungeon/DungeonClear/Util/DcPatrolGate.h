@@ -51,6 +51,13 @@ inline bool DcPatrolGateHolds(DcPatrolGate const& g, DcPatrolBoss const& b)
     return g.walkAway && (!b.moving || std::cos(b.orientation) * dx + std::sin(b.orientation) * dy <= 0.0f);
 }
 
+// The wait for a pack that walks past a boss who stands still: true while the member to be
+// tagged is within `keepOff` of him, or no route leads to it.
+inline bool DcKeepOffHolds(float packToBoss, bool packReachable, float keepOff)
+{
+    return !packReachable || packToBoss < keepOff;
+}
+
 // `elapsedMs` with the time the gate held taken out, for every timer that ends in a tag
 // or a walk-in: waiting for the boss must not run them down.
 inline std::uint32_t DcPatrolGateElapsed(std::uint32_t elapsedMs, std::uint32_t heldMs)
