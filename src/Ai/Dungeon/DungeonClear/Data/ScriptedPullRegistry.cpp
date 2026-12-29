@@ -523,6 +523,11 @@ namespace
     uint32 constexpr BWL_OVERSEER     = 12461;
     uint32 constexpr BWL_TECHNICIAN   = 13996;
     uint32 constexpr BWL_KRIXIX       = 14401;
+    uint32 constexpr BWL_BROODLORD    = 12017;
+    uint32 constexpr BWL_DEATH_TALON_FLAMESCALE = 12463;
+    uint32 constexpr BWL_DEATH_TALON_SEETHER    = 12464;
+    uint32 constexpr BWL_DEATH_TALON_WYRMKIN    = 12465;
+    uint32 constexpr BWL_DEATH_TALON_CAPTAIN    = 12467;
 
     float constexpr BWL_RAMP_CAMP_X = -7494.1f, BWL_RAMP_CAMP_Y = -930.1f, BWL_RAMP_CAMP_Z = 457.7f;
     float constexpr BWL_RING_ARM_X = -7475.0f, BWL_RING_ARM_Y = -915.0f, BWL_RING_ARM_Z = 462.0f;
@@ -550,6 +555,27 @@ namespace
     void AddBlackwingLairRows(std::vector<ScriptedPullStage>& t)
     {
         std::vector<uint32> const room = {BWL_SPELLBINDER, BWL_WARLOCK, BWL_OVERSEER, BWL_TECHNICIAN};
+
+        // A Flamescale's Berserker Charge throws a bot some 48yd, far enough to reach the second
+        // Death Talon pack. The first is fought down the hall, 75yd from both.
+        {
+            ScriptedPullStage s;
+            s.mapId      = BWL_MAP;
+            s.bossEntry  = BWL_BROODLORD;
+            s.order      = 9;
+            s.name       = "Blackwing Lair — the first Death Talon pack";
+            s.campX      = -7531.1f; s.campY  = -1001.8f; s.campZ  = 424.6f;
+            s.standX     = -7537.0f; s.standY = -955.1f;  s.standZ = 428.5f;
+            s.packX      = -7532.0f; s.packY  = -919.0f;  s.packZ  = 428.0f;
+            s.packRadius = 16.0f;
+            s.packZBand  = 5.0f;
+            // Between camp and tag spot, so a tank that dies at the tag spot arms the row again.
+            s.armX       = -7534.0f; s.armY   = -978.0f;  s.armZ   = 426.5f;
+            s.armRadius  = 28.0f;
+            s.entries    = {BWL_DEATH_TALON_CAPTAIN, BWL_DEATH_TALON_SEETHER,
+                            BWL_DEATH_TALON_WYRMKIN, BWL_DEATH_TALON_FLAMESCALE};
+            t.push_back(s);
+        }
 
         BwlRow const rows[] = {
             // Four Overseers and a Wyrmguard, which the dynamic verdict walks into.

@@ -151,6 +151,7 @@ if (BUILD_TESTING)
             "${MOD_PATH}/t/TestKarazhanRouteProbe.cpp"
             "${MOD_PATH}/t/TestSuppressionTransit.cpp"
             "${MOD_PATH}/t/TestBlackwingLairSuppressionRouteProbe.cpp"
+            "${MOD_PATH}/t/TestBlackwingLairBroodlord.cpp"
             "${MOD_PATH}/t/TestBlackMorassRouteProbe.cpp"
             "${MOD_PATH}/t/TestStrategyGate.cpp"
             "${MOD_PATH}/t/TestModuleEnable.cpp"

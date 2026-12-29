@@ -113,7 +113,10 @@ bool DungeonClearPullModeCurrentValue::Calculate()
     // the trigger alone would have stopped the NEXT pull and left the raid pinned
     // and passive at the one already standing.
     if (DungeonEventExecutor::IsPullOwningEventDriving(bot, context) ||
-        DcNoStopZone::IsInNoStopZone(bot, context) ||
+        // A scripted row authored its own camp on such a leg. It counts from out of combat or once under
+        // way, so a fight picked up through the floor gets no camp of its own.
+        (DcNoStopZone::IsInNoStopZone(bot, context) &&
+         !((pull.scriptedStage >= 0 || !bot->IsInCombat()) && DcTickMemoAccess::ScriptedStage(bot, context))) ||
         DcBossStandDown::IsActive(bot))
     {
         pull.ClearDynamicVerdict();
@@ -129,6 +132,7 @@ bool DungeonClearPullModeCurrentValue::Calculate()
         if (!pull.eventForced)
         {
             pull.eventForced = true;
+            pull.scriptedForced = false;  // a scripted row has to raise the bool again
             context->GetValue<bool>(DcKey::PullMode)->Set(false);
             DcLeaderSignal::SetLeaderDazeImmunity(bot, false);
         }
