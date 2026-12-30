@@ -19,7 +19,9 @@ only if it also happens there.
 | A pull camp is measured against the mobs on its own floor, and the camp of the last pull is not used again when it is closer to the target than the tank is | A camp could be placed beside a pack that the pull did not count | [#88](https://github.com/jrad7/mod-dungeon-clear/pull/88) at `cfccacf`, open |
 | Upper Blackrock Spire: a new run starts past the bosses that are dead, and opens the Dragonspine Door first when it is shut | The run walked back to doors and events it had finished | [#93](https://github.com/jrad7/mod-dungeon-clear/pull/93) at `df490e0`, open |
 | Upper Blackrock Spire: `dc on ubrs` starts and fights Solakar Flamewreath | The event was not part of a run | Not sent |
-| Trial of the Champion: the module reads the core's current instance-data slots | It read Paletress one slot too high, so bots kept attacking her while her shield was up | Not sent |
+| Trial of the Champion: the module reads the core's current instance-data slots | It read Paletress one slot too high, so bots kept attacking her while her shield was up | [#99](https://github.com/jrad7/mod-dungeon-clear/pull/99) at `d3a4945`, open |
+| Temple of Ahn'Qiraj: the two Obsidian Eradicators are tagged from the lower floor, clear of Skeram, and the Brainwasher pack is pulled back to a camp | Skeram or the Bug Trio joined the trash fight | Not sent |
+| Temple of Ahn'Qiraj: Ouro is read from his own boss-state slot | The run read C'Thun's slot, so it never saw Ouro die | [#98](https://github.com/jrad7/mod-dungeon-clear/pull/98), open. The same fix; upstream's version has a stronger test |
 | `dc go` accepts any number | A very long number crashed the server | Not sent |
 
 The commit in the last column is the version of the pull request that is in `mekbits`. When the pull
