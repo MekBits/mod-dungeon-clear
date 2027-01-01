@@ -22,6 +22,7 @@ only if it also happens there.
 | Trial of the Champion: the module reads the core's current instance-data slots | It read Paletress one slot too high, so bots kept attacking her while her shield was up | [#99](https://github.com/jrad7/mod-dungeon-clear/pull/99) at `d3a4945`, open |
 | Temple of Ahn'Qiraj: the two Obsidian Eradicators are tagged from the lower floor, clear of Skeram, and the Brainwasher pack is pulled back to a camp | Skeram or the Bug Trio joined the trash fight | Not sent |
 | Temple of Ahn'Qiraj: Ouro is read from his own boss-state slot | The run read C'Thun's slot, so it never saw Ouro die | [#98](https://github.com/jrad7/mod-dungeon-clear/pull/98), open. The same fix; upstream's version has a stronger test |
+| `dc go` accepts any number | A very long number crashed the server | Not sent |
 
 The commit in the last column is the version of the pull request that is in `mekbits`. When the pull
 request gets new commits, take them here too and change the commit in the table.
